@@ -280,6 +280,10 @@ class MpvPlayer {
   /// thread. Primarily useful before creating another render context.
   static void RetryPendingNativeTeardown();
 
+  /// Waits up to |timeout_ms| for NativeRenderTeardownQueue to finish active
+  /// mpv_render_context_free / mpv_terminate_destroy batches before process exit.
+  static bool WaitForPendingNativeTeardown(uint32_t timeout_ms = 3000);
+
  private:
   class CallbackContext {
    public:

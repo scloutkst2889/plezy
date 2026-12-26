@@ -16,6 +16,7 @@ import '../media/media_item.dart';
 import '../media/media_library.dart';
 import '../mixins/mounted_set_state_mixin.dart';
 import '../navigation/navigation_tabs.dart';
+import '../profiles/active_profile_provider.dart';
 import '../providers/catalog_sources_provider.dart';
 import '../providers/hidden_libraries_provider.dart';
 import '../providers/libraries_provider.dart';
@@ -874,7 +875,10 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
     // Nullable watch: rail tests (and any host without the profile session
     // scope) simply never show the Explore item.
     final hasExploreSource = context.watch<CatalogSourcesProvider?>()?.hasAnySource ?? false;
-    final hasDashboard = context.watch<MultiServerProvider?>()?.hasOwnedOnlinePlexServers ?? false;
+    final hasDashboard = isPlexServerDashboardAllowed(
+      multiServer: context.watch<MultiServerProvider?>(),
+      activeProfile: context.watch<ActiveProfileProvider?>()?.active,
+    );
     // Nullable watch: rail tests (and any host without the profile session
     // scope) simply never show the Now Playing item. TV-only — it is the
     // way back into the now-playing screen there; desktop already has the

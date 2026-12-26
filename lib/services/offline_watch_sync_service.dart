@@ -578,6 +578,13 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
   ) async {
     final resolved = await _clientForAction(action);
     if (resolved == null) {
+      if (action.serverId.startsWith('jellyfin:') || action.serverId.startsWith('emby:')) {
+        await _database.updateSyncAttemptIfUnchanged(
+          action.id,
+          action.updatedAt,
+          'legacy non-Plex server unsupported on Plex-only build',
+        );
+      }
       appLogger.d('No client for server ${action.serverId} scope ${action.clientScopeId}, skipping');
       return false;
     }

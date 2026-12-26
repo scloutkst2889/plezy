@@ -1048,9 +1048,16 @@ class PlexClient
   }
 
   /// Get running background tasks (thumbnail generation, credit detection, etc.)
-  Future<List<PlexActivity>> getActivities({AbortController? abort}) async {
+  Future<List<PlexActivity>> getActivities({
+    AbortController? abort,
+    bool allowEndpointFailover = true,
+  }) async {
     try {
-      final response = await _getWithFailover('/activities', abort: abort);
+      final response = await _getWithFailover(
+        '/activities',
+        abort: abort,
+        allowEndpointFailover: allowEndpointFailover,
+      );
       final container = _getMediaContainer(response);
       if (container == null) return [];
       final activityList = container['Activity'] as List?;
@@ -1078,7 +1085,7 @@ class PlexClient
 
   /// Cancel a running background task by its UUID.
   Future<void> cancelActivity(String uuid) async {
-    final response = await _http.delete('/activities/$uuid');
+    final response = await _http.delete('/activities/${Uri.encodeComponent(uuid)}');
     throwIfHttpError(response);
   }
 
@@ -2292,11 +2299,36 @@ class PlexClient
     }
   }
 
+  /// Applies updated `/:/prefs` values immediately to the client's cached
+  /// [_serverPrefs] map (and mirrors `LibraryVideoPlayedThreshold` to settings).
+  void applyUpdatedServerPrefsLocally(Map<String, String> updates) {
+    if (updates.isEmpty) return;
+    final next = Map<String, dynamic>.from(_serverPrefs);
+    for (final entry in updates.entries) {
+      final intVal = int.tryParse(entry.value);
+      if (intVal != null) {
+        next[entry.key] = intVal;
+      } else if (entry.value == 'true' || entry.value == 'false') {
+        next[entry.key] = entry.value == 'true';
+      } else {
+        next[entry.key] = entry.value;
+      }
+    }
+    _serverPrefs = next;
+    final settings = SettingsService.instanceOrNull;
+    if (settings != null && updates.containsKey('LibraryVideoPlayedThreshold')) {
+      final pref = SettingsService.watchedThresholdPref(ServerId(serverId));
+      if (settings.read(pref) != watchedThresholdPercent) {
+        unawaited(settings.write(pref, watchedThresholdPercent));
+      }
+    }
+  }
+
   /// Get preferences for a library section.
   ///
   /// Returns a map of setting id --> value for all settings in the library.
   Future<Map<String, dynamic>> getLibrarySectionPrefs(String sectionId) async {
-    final response = await _getWithFailover('/library/sections/$sectionId/prefs');
+    final response = await _getWithFailover('/library/sections/${Uri.encodeComponent(sectionId)}/prefs');
     return _parseSettingsMap(response);
   }
 
@@ -2761,23 +2793,24 @@ class PlexClient
 
   @override
   Future<void> scanLibrary(String sectionId) async {
-    await _getWithFailover('/library/sections/$sectionId/refresh');
+    await _getWithFailover('/library/sections/${Uri.encodeComponent(sectionId)}/refresh');
   }
 
   /// Refresh metadata for a library section
   @override
   Future<void> refreshLibraryMetadata(String sectionId) async {
-    await _getWithFailover('/library/sections/$sectionId/refresh?force=1');
+    await _getWithFailover(
+      '/library/sections/${Uri.encodeComponent(sectionId)}/refresh',
+      queryParameters: const {'force': 1},
+    );
   }
 
   Future<void> emptyLibraryTrash(String sectionId) async {
-    final response = await _http.put('/library/sections/$sectionId/emptyTrash');
+    final response = await _http.put('/library/sections/${Uri.encodeComponent(sectionId)}/emptyTrash');
     throwIfHttpError(response);
   }
 
-  Future<void> analyzeLibrary(String sectionId) async {
-    await _getWithFailover('/library/sections/$sectionId/analyze');
-  }
+  Future<void> analyzeLibrary(String sectionId) => analyzeLibrarySection(sectionId);
 
   /// Generate 24-char random alphanumeric string. Backend-neutral helper —
   /// prefer importing `utils/session_identifier.dart` directly. This thin

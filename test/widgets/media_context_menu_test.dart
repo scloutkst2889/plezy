@@ -33,7 +33,6 @@ import 'package:plezy/profiles/active_profile_provider.dart';
 import 'package:plezy/providers/catalog_sources_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/offline_mode_provider.dart';
-import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/screens/music/album_detail_screen.dart';
 import 'package:plezy/screens/music/artist_detail_screen.dart';
 import 'package:plezy/services/deep_links/deep_link.dart';
@@ -488,81 +487,6 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Jellyfin video playlist context Play exposes cancellable loading', (tester) async {
-      LocaleSettings.setLocaleSync(AppLocale.en);
-      TvDetectionService.debugSetAppleTVOverride(true);
-      addTearDown(() => TvDetectionService.debugSetAppleTVOverride(null));
-
-      final client = _AudioPlaylistClient([
-        testMediaItem(
-          id: 'movie-1',
-          backend: MediaBackend.plex,
-          kind: MediaKind.movie,
-          title: 'Movie',
-          serverId: 'srv-1',
-        ),
-      ])..blockWithAbort = true;
-      final playback = PlaybackStateProvider();
-      final manager = MultiServerManager()..debugRegisterClientForTesting(client);
-      final multiServerProvider = testMultiServerProvider(manager);
-      final stack = await ProfileStack.create(withStorage: false);
-      addTearDown(() async {
-        playback.dispose();
-        await stack.dispose();
-        multiServerProvider.dispose();
-        manager.dispose();
-      });
-
-      final menuKey = GlobalKey<MediaContextMenuState>();
-      const playlist = MediaPlaylist(
-        id: 'playlist-video',
-        backend: MediaBackend.plex,
-        title: 'Video Playlist',
-        playlistType: 'video',
-        serverId: 'srv-1',
-      );
-      await tester.pumpWidget(
-        TranslationProvider(
-          child: MultiProvider(
-            providers: [
-              ChangeNotifierProvider<MultiServerProvider>.value(value: multiServerProvider),
-              ChangeNotifierProvider<ActiveProfileProvider>.value(value: stack.active),
-              ChangeNotifierProvider<PlaybackStateProvider>.value(value: playback),
-            ],
-            child: MaterialApp(
-              theme: monoTheme(MonoPalette.dark),
-              home: Scaffold(
-                body: Center(
-                  child: MediaContextMenu(
-                    key: menuKey,
-                    item: playlist,
-                    child: const SizedBox(width: 120, height: 80, child: Text('video target')),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-
-      menuKey.currentState!.showContextMenu(tester.element(find.text('video target')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(t.common.play));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(find.byType(AlertDialog), findsOneWidget);
-      expect(find.text(t.common.cancel), findsOneWidget);
-      expect(client.activeAbort, isNotNull);
-      await tester.tap(find.text(t.common.cancel));
-      await tester.pumpAndSettle();
-
-      expect(client.activeAbort!.isAborted, isTrue);
-      expect(playback.isQueueActive, isFalse);
-      expect(find.text('video target'), findsOneWidget);
-      expect(find.byType(SnackBar), findsNothing);
-    });
-
     testWidgets('file info client resolution failure shows an error without popping another route', (tester) async {
       LocaleSettings.setLocaleSync(AppLocale.en);
       TvDetectionService.debugSetAppleTVOverride(true);
@@ -711,6 +635,8 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsOneWidget, reason: 'the fetch is still pending');
 
       gate.complete();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
       await tester.pumpAndSettle();
 
       expect(

@@ -1971,30 +1971,6 @@ void main() {
       expect(find.text(t.messages.mediaUnavailable), findsOneWidget);
     });
 
-    testWidgets('deleting a first-route show cancels its pending download options', (tester) async {
-      final show = buildShow();
-      final client = _FakeMediaServerClient(show: show, childrenByParent: const {});
-      await pumpPhoneDetail(tester, client, show);
-      await tester.tap(find.byTooltip(t.downloads.downloadNow));
-      await tester.pumpAndSettle();
-      expect(find.text(t.downloads.unwatchedOnly), findsOneWidget);
-      DeletionNotifier().notify(
-        DeletionEvent(
-          itemId: show.id,
-          serverId: ServerId('server_1'),
-          parentChain: const [],
-          mediaType: 'show',
-          origin: DeletionOrigin.serverPush,
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(t.downloads.unwatchedOnly));
-      await tester.pumpAndSettle();
-      expect(find.text(t.downloads.keepSynced), findsNothing);
-      expect(find.byType(Dialog), findsNothing);
-      expect(find.text(t.messages.mediaUnavailable), findsOneWidget);
-    });
-
     testWidgets('shows directors when they are the only additional info', (tester) async {
       final movie = testMediaItem(
         id: 'director_only',

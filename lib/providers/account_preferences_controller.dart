@@ -274,12 +274,18 @@ class AccountPreferencesController extends ChangeNotifier with DisposableChangeN
   Future<void> _applyAccounts(AccountPreferenceResolution resolved) async {
     final accounts = resolved.accounts;
     final byRef = {for (final account in accounts) account.ref: account};
-    final previousRefs = {for (final account in _accounts) account.ref};
+    final previousAccounts = _accounts;
+    final previousRefs = {for (final account in previousAccounts) account.ref};
+    final changed = !_sameAccounts(previousAccounts, accounts);
+    final ref = resolved.playbackRef;
+    final refChanged = ref != _activeRef;
+    _accounts = accounts;
+    _activeRef = ref;
     for (final account in accounts) {
       if (!previousRefs.contains(account.ref)) repository.invalidate(account.ref);
     }
     var credentialsChanged = false;
-    for (final previous in _accounts) {
+    for (final previous in previousAccounts) {
       final current = byRef[previous.ref];
       if (current == null || !_sameCredentials(previous, current)) {
         credentialsChanged = true;
@@ -287,11 +293,6 @@ class AccountPreferencesController extends ChangeNotifier with DisposableChangeN
       }
     }
     if (credentialsChanged) _accountGeneration++;
-    final changed = !_sameAccounts(_accounts, accounts);
-    final ref = resolved.playbackRef;
-    final refChanged = ref != _activeRef;
-    _accounts = accounts;
-    _activeRef = ref;
     // Consumers must observe the new list, authority and invalidated cache in
     // the same notification, including transitions to no eligible principal.
     if (changed || refChanged) safeNotifyListeners();

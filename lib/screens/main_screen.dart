@@ -531,7 +531,10 @@ class _MainScreenState extends State<MainScreen>
       _lastHasExplore = false;
     }
     try {
-      _lastHasDashboard = context.read<MultiServerProvider>().hasOwnedOnlinePlexServers;
+      _lastHasDashboard = isPlexServerDashboardAllowed(
+        multiServer: context.read<MultiServerProvider>(),
+        activeProfile: context.read<ActiveProfileProvider?>()?.active,
+      );
     } catch (_) {
       _lastHasDashboard = false;
     }
@@ -557,10 +560,9 @@ class _MainScreenState extends State<MainScreen>
       });
     }
 
-    // Set up Watch Together callbacks immediately (must be synchronous to catch early messages)
-    if (!_isOffline) {
-      _setupWatchTogetherCallback();
-    }
+    // Set up Watch Together callbacks immediately (must be synchronous so
+    // cold-offline launches that later reconnect still have navigatorOpener).
+    _setupWatchTogetherCallback();
 
     // Wire profile binder + tracker bootstrap (skip in offline mode)
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -721,6 +723,7 @@ class _MainScreenState extends State<MainScreen>
     if (action == ProfileInvalidationAction.invalidateNow) {
       unawaited(_invalidateAllScreens());
     }
+    _handleOwnedServersChanged();
   }
 
   Future<void> _promptForInitialProfileSelection() async {
@@ -1121,7 +1124,10 @@ class _MainScreenState extends State<MainScreen>
   }
 
   void _handleOwnedServersChanged() {
-    final hasDashboard = _multiServerProvider?.hasOwnedOnlinePlexServers ?? false;
+    final hasDashboard = isPlexServerDashboardAllowed(
+      multiServer: _multiServerProvider,
+      activeProfile: _activeProfileForListener?.active,
+    );
     if (hasDashboard == _lastHasDashboard) return;
     _lastHasDashboard = hasDashboard;
 
@@ -1469,9 +1475,7 @@ class _MainScreenState extends State<MainScreen>
     // the true (safe-area) bottom while it's hidden.
     _miniPlayerInsets?.setNavBarSuspended(true);
     // Called when a child route is pushed on top (e.g., video player)
-    if (_currentTab == NavigationTabId.discover) {
-      _onScreen<TabVisibilityAware>(NavigationTabId.discover, (screen) => screen.onTabHidden());
-    }
+    _onScreen<TabVisibilityAware>(_currentTab, (screen) => screen.onTabHidden());
   }
 
   @override
@@ -1488,8 +1492,8 @@ class _MainScreenState extends State<MainScreen>
     // Called when returning to this route from a child route (e.g., from video player)
     _updateTvosMenuPassthrough();
     _miniPlayerInsets?.setNavBarSuspended(false);
+    _onScreen<TabVisibilityAware>(_currentTab, (screen) => screen.onTabShown());
     if (_currentTab == NavigationTabId.discover) {
-      _onScreen<TabVisibilityAware>(NavigationTabId.discover, (screen) => screen.onTabShown());
       _onDiscoverBecameVisible();
     }
   }
@@ -1730,10 +1734,16 @@ class _MainScreenState extends State<MainScreen>
     }
   }
 
-  static const _contentTabs = [NavigationTabId.discover, NavigationTabId.libraries, NavigationTabId.search];
+  static const _contentTabs = [
+    NavigationTabId.discover,
+    NavigationTabId.libraries,
+    NavigationTabId.search,
+    NavigationTabId.dashboard,
+  ];
 
   Widget _buildBottomNavigationBar(BuildContext context, {required bool hideLabels}) {
     final tabs = _getBottomNavigationTabs(context);
+    if (tabs.length < 2) return const SizedBox.shrink();
     final selectedIndex = tabs.indexWhere((tab) => tab.id == _currentTab);
     final navigationBar = NavigationBar(
       selectedIndex: selectedIndex >= 0 ? selectedIndex : 0,

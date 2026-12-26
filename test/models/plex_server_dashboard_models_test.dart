@@ -345,5 +345,72 @@ void main() {
         isTrue,
       );
     });
+
+    test('parseEnumValues handles leading-colon empty keys (:Any) and deduplicates option values', () {
+      final opts = PlexServerPref.parseEnumValues(':Any|eth0:Ethernet 0|eth0:Duplicate|wlan0:');
+      expect(opts.map((o) => (o.value, o.label)).toList(), [
+        ('', 'Any'),
+        ('eth0', 'Ethernet 0'),
+        ('wlan0', 'wlan0'),
+      ]);
+    });
+
+    test('PlexServerPref numeric isModified equivalence and sensitive masking detection', () {
+      final sameDouble = PlexServerPref.fromJson({
+        'id': 'TranscoderToneMappingPeak',
+        'type': 'double',
+        'default': '0',
+        'value': '0.0',
+      });
+      expect(sameDouble.isModified, isFalse);
+
+      final changedDouble = sameDouble.copyWith(value: '1.5');
+      expect(changedDouble.isModified, isTrue);
+
+      final sensitive = PlexServerPref.fromJson({
+        'id': 'CustomCertificateKey',
+        'type': 'text',
+        'default': '',
+        'value': 'super-secret',
+      });
+      expect(sensitive.isSensitive, isTrue);
+    });
+
+    test('PlexResourceSample and PlexBandwidthSample clamp NaN/Infinity and negative counter wraparound', () {
+      final res = PlexResourceSample.fromJson({
+        'at': 100,
+        'hostCpuUtilization': 'NaN',
+        'processCpuUtilization': 'Infinity',
+        'hostMemoryUtilization': -12.0,
+        'processMemoryUtilization': 140.0,
+      });
+      expect(res.hostCpuUtilization, 0.0);
+      expect(res.processCpuUtilization, 0.0);
+      expect(res.hostMemoryUtilization, 0.0);
+      expect(res.processMemoryUtilization, 100.0);
+
+      final bw = PlexBandwidthSample.fromJson({
+        'at': 100,
+        'timespan': 0,
+        'lan': true,
+        'bytes': -50000,
+      });
+      expect(bw.timespanSeconds, 6);
+      expect(bw.bytes, 0);
+      expect(bw.megabitsPerSecond, 0.0);
+    });
+
+    test('PlexActiveSession distinguishes missing Session.id from terminatable stream id', () {
+      final localNoSession = PlexActiveSession.fromJson({
+        'sessionKey': '77',
+        'ratingKey': '500',
+        'type': 'track',
+        'title': 'Renai Circulation',
+        'grandparentTitle': 'Kana Hanazawa',
+      });
+      expect(localNoSession.sessionId, '77');
+      expect(localNoSession.hasTerminatableSessionId, isFalse);
+      expect(localNoSession.displayTitle, 'Kana Hanazawa — Renai Circulation');
+    });
   });
 }

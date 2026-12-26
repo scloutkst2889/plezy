@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../exceptions/media_server_exceptions.dart';
 import '../../focus/input_mode_tracker.dart';
+import '../../focus/key_event_utils.dart';
 import '../../media/ids.dart';
 import '../../media/media_library.dart';
 import '../../mixins/mounted_set_state_mixin.dart';
@@ -16,6 +19,8 @@ import '../../mixins/tab_visibility_aware.dart';
 import '../../models/plex/plex_activity.dart';
 import '../../models/plex/plex_server_dashboard_models.dart';
 import '../../navigation/main_screen_scope.dart';
+import '../../navigation/page_refresh_shortcut.dart';
+import '../../profiles/active_profile_provider.dart';
 import '../../providers/multi_server_provider.dart';
 import '../../services/plex_client.dart';
 import '../../theme/mono_tokens.dart';
@@ -23,6 +28,7 @@ import '../../utils/dialogs.dart';
 import '../../utils/error_message_utils.dart';
 import '../../utils/formatters.dart';
 import '../../utils/media_image_helper.dart';
+import '../../utils/media_server_http_client.dart';
 import '../../utils/snackbar_helper.dart';
 import '../../widgets/app_icon.dart';
 import '../../widgets/desktop_app_bar.dart';
@@ -52,18 +58,29 @@ class PlexServerDashboardScreen extends StatefulWidget {
 class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
     with
         SingleTickerProviderStateMixin,
+        WidgetsBindingObserver,
         FocusableTab,
         TabVisibilityAware,
         Refreshable,
         FullRefreshable,
+        ManualRefreshable,
         MountedSetStateMixin {
   late final TabController _tabController;
   final FocusNode _refreshButtonFocusNode = FocusNode(debugLabel: 'dashboard_refresh');
   final TextEditingController _prefSearchController = TextEditingController();
 
+  MultiServerProvider? _watchedMultiServer;
+  ActiveProfileProvider? _watchedActiveProfile;
+
   String? _selectedServerId;
+  String? _dataServerId;
+  int _serverEpoch = 0;
+  AbortController? _loadAbort;
+
   bool _isTabVisible = true;
+  bool _isAppResumed = true;
   bool _autoRefresh = true;
+  bool _overviewInFlight = false;
   Timer? _pollTimer;
 
   bool _isLoadingOverview = false;
@@ -87,28 +104,66 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
   String _selectedPrefGroup = 'all';
   bool _showAdvancedPrefs = false;
   String _prefSearchQuery = '';
-  final Set<String> _savingPrefIds = {};
+  final Set<String> _savingPrefKeys = {};
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tabController = TabController(length: 3, vsync: this);
     _tabController.addListener(_onSubTabChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _syncSelectedServerAndLoad(full: true);
-      _armTimerIfNeeded();
+      _reconcileSelectedServer(initialLoad: true);
+      if (widget.standalone) {
+        focusActiveTabIfReady();
+      }
     });
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final multiServer = context.read<MultiServerProvider?>();
+    if (multiServer != _watchedMultiServer) {
+      _watchedMultiServer?.removeListener(_handleProvidersChanged);
+      _watchedMultiServer = multiServer;
+      _watchedMultiServer?.addListener(_handleProvidersChanged);
+    }
+    final activeProfile = context.read<ActiveProfileProvider?>();
+    if (activeProfile != _watchedActiveProfile) {
+      _watchedActiveProfile?.removeListener(_handleProvidersChanged);
+      _watchedActiveProfile = activeProfile;
+      _watchedActiveProfile?.addListener(_handleProvidersChanged);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _watchedMultiServer?.removeListener(_handleProvidersChanged);
+    _watchedActiveProfile?.removeListener(_handleProvidersChanged);
     _pollTimer?.cancel();
+    _loadAbort?.abort();
     _tabController.removeListener(_onSubTabChanged);
     _tabController.dispose();
     _refreshButtonFocusNode.dispose();
     _prefSearchController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (resumed == _isAppResumed) return;
+    _isAppResumed = resumed;
+    if (!resumed) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    } else if (_isTabVisible) {
+      _syncSelectedServerAndLoad(full: false);
+      _armTimerIfNeeded();
+    }
   }
 
   @override
@@ -121,6 +176,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
   @override
   void onTabShown() {
     _isTabVisible = true;
+    _reconcileSelectedServer(initialLoad: false);
     _syncSelectedServerAndLoad(full: false);
     _armTimerIfNeeded();
   }
@@ -136,10 +192,81 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
   void refresh() => _refreshCurrentSubTab();
 
   @override
+  void manualRefresh() => _refreshCurrentSubTab();
+
+  @override
   void fullRefresh() => _syncSelectedServerAndLoad(full: true);
 
   @override
   void primeRefresh() => _syncSelectedServerAndLoad(full: true);
+
+  List<String> _allowedOwnedServerIds() {
+    final multiServer = _watchedMultiServer;
+    final activeProfile = _watchedActiveProfile?.active;
+    if (!isPlexServerDashboardAllowed(multiServer: multiServer, activeProfile: activeProfile)) {
+      return const [];
+    }
+    return multiServer?.ownedOnlinePlexServerIds ?? const [];
+  }
+
+  void _handleProvidersChanged() {
+    if (!mounted) return;
+    _reconcileSelectedServer(initialLoad: false);
+  }
+
+  void _reconcileSelectedServer({required bool initialLoad}) {
+    final ownedIds = _allowedOwnedServerIds();
+    final String? nextId = ownedIds.isEmpty
+        ? null
+        : ((_selectedServerId != null && ownedIds.contains(_selectedServerId))
+              ? _selectedServerId
+              : ownedIds.first);
+    if (nextId != _selectedServerId) {
+      _switchServer(nextId, triggerLoad: true);
+    } else if (initialLoad && nextId != null) {
+      _syncSelectedServerAndLoad(full: true);
+      _armTimerIfNeeded();
+    } else if (nextId == null) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    }
+  }
+
+  void _switchServer(String? nextServerId, {required bool triggerLoad}) {
+    _serverEpoch++;
+    _loadAbort?.abort();
+    _loadAbort = nextServerId == null ? null : AbortController();
+    _overviewInFlight = false;
+    setStateIfMounted(() {
+      _selectedServerId = nextServerId;
+      _dataServerId = null;
+      _identity = null;
+      _sessions = const [];
+      _activities = const [];
+      _resources = const [];
+      _bandwidth = const [];
+      _libraries = const [];
+      _butlerTasks = const [];
+      _prefs = const [];
+      _isLoadingOverview = false;
+      _isLoadingMaintenance = false;
+      _isLoadingPrefs = false;
+      _overviewError = null;
+      _maintenanceError = null;
+      _prefsError = null;
+    });
+    if (nextServerId == null) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      return;
+    }
+    if (triggerLoad) {
+      _syncSelectedServerAndLoad(full: true);
+    }
+    _armTimerIfNeeded();
+  }
+
+  AbortController _ensureLoadAbort() => _loadAbort ??= AbortController();
 
   void _onSubTabChanged() {
     if (_tabController.indexIsChanging) return;
@@ -154,27 +281,28 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
   void _armTimerIfNeeded() {
     _pollTimer?.cancel();
     _pollTimer = null;
-    if (!_isTabVisible || !_autoRefresh || _tabController.index != 0) return;
+    if (!_isTabVisible || !_isAppResumed || !_autoRefresh || _tabController.index != 0) return;
+    if (_selectedServerId == null || _allowedOwnedServerIds().isEmpty) return;
     _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (mounted && _isTabVisible && _autoRefresh && _tabController.index == 0) {
-        unawaited(_loadOverview(silent: true));
+      if (!mounted || !_isTabVisible || !_isAppResumed || !_autoRefresh || _tabController.index != 0) {
+        return;
       }
+      if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      unawaited(_loadOverview(silent: true));
     });
   }
 
   PlexClient? _resolveSelectedClient() {
     if (!mounted) return null;
-    final provider = context.read<MultiServerProvider>();
-    final ownedIds = provider.ownedOnlinePlexServerIds;
-    if (ownedIds.isEmpty) return null;
-    final activeId = (_selectedServerId != null && ownedIds.contains(_selectedServerId))
-        ? _selectedServerId!
-        : ownedIds.first;
-    if (_selectedServerId != activeId) {
-      _selectedServerId = activeId;
-    }
-    return provider.getPlexClientForServer(ServerId(activeId));
+    final provider = _watchedMultiServer ?? context.read<MultiServerProvider?>();
+    if (provider == null) return null;
+    final ownedIds = _allowedOwnedServerIds();
+    final sid = _selectedServerId;
+    if (sid == null || !ownedIds.contains(sid)) return null;
+    return provider.getPlexClientForServer(ServerId(sid));
   }
+
+  String _scopedKey(String serverId, String key) => '$serverId:$key';
 
   void _syncSelectedServerAndLoad({required bool full}) {
     final client = _resolveSelectedClient();
@@ -195,9 +323,24 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
     }
   }
 
+  List<PlexResourceSample> _dedupeAndCapResources(List<PlexResourceSample> raw) {
+    if (raw.isEmpty) return const [];
+    final byAt = <int, PlexResourceSample>{};
+    for (final sample in raw) {
+      byAt[sample.at] = sample;
+    }
+    final keys = byAt.keys.toList()..sort();
+    final start = math.max(0, keys.length - 40);
+    return [for (var i = start; i < keys.length; i++) byAt[keys[i]]!];
+  }
+
   Future<void> _loadOverview({required bool silent}) async {
     final client = _resolveSelectedClient();
-    if (client == null || (_isLoadingOverview && silent)) return;
+    if (client == null || _overviewInFlight) return;
+    final epoch = _serverEpoch;
+    final sid = client.serverId;
+    final abort = _ensureLoadAbort();
+    _overviewInFlight = true;
     if (!silent) {
       setStateIfMounted(() {
         _isLoadingOverview = true;
@@ -206,36 +349,48 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
     }
     try {
       final results = await Future.wait([
-        client.fetchServerIdentityInfo(),
-        client.fetchActiveSessions(),
-        client.getActivities(),
-        client.fetchResourceStatistics(timespan: 6).catchError((_) => const <PlexResourceSample>[]),
-        client.fetchBandwidthStatistics(timespan: 6).catchError((_) => const <PlexBandwidthSample>[]),
+        client.fetchServerIdentityInfo(abort: abort, allowEndpointFailover: false),
+        client.fetchActiveSessions(abort: abort, allowEndpointFailover: false),
+        client.getActivities(abort: abort, allowEndpointFailover: false).catchError((_) => const <PlexActivity>[]),
+        client
+            .fetchResourceStatistics(timespan: 6, abort: abort, allowEndpointFailover: false)
+            .catchError((_) => const <PlexResourceSample>[]),
+        client
+            .fetchBandwidthStatistics(timespan: 6, abort: abort, allowEndpointFailover: false)
+            .catchError((_) => const <PlexBandwidthSample>[]),
       ]);
-      if (!mounted) return;
+      if (!mounted || epoch != _serverEpoch || _selectedServerId != sid) return;
       setState(() {
+        _dataServerId = sid;
         _identity = results[0] as PlexServerIdentityInfo;
         _sessions = results[1] as List<PlexActiveSession>;
         _activities = results[2] as List<PlexActivity>;
-        _resources = results[3] as List<PlexResourceSample>;
+        _resources = _dedupeAndCapResources(results[3] as List<PlexResourceSample>);
         _bandwidth = results[4] as List<PlexBandwidthSample>;
         _isLoadingOverview = false;
         _overviewError = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _serverEpoch || _selectedServerId != sid) return;
       setState(() {
         _isLoadingOverview = false;
         if (!silent || _identity == null) {
           _overviewError = localizedErrorReason(e);
         }
       });
+    } finally {
+      if (epoch == _serverEpoch) {
+        _overviewInFlight = false;
+      }
     }
   }
 
   Future<void> _loadMaintenance() async {
     final client = _resolveSelectedClient();
     if (client == null) return;
+    final epoch = _serverEpoch;
+    final sid = client.serverId;
+    final abort = _ensureLoadAbort();
     setStateIfMounted(() {
       _isLoadingMaintenance = true;
       _maintenanceError = null;
@@ -243,17 +398,20 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
     try {
       final results = await Future.wait([
         client.fetchLibraries(),
-        client.fetchButlerTasks().catchError((_) => const <PlexButlerTask>[]),
+        client
+            .fetchButlerTasks(abort: abort, allowEndpointFailover: false)
+            .catchError((_) => const <PlexButlerTask>[]),
       ]);
-      if (!mounted) return;
+      if (!mounted || epoch != _serverEpoch || _selectedServerId != sid) return;
       final libs = (results[0] as List<MediaLibrary>).where((l) => !l.isShared).toList();
       setState(() {
+        _dataServerId = sid;
         _libraries = libs;
         _butlerTasks = results[1] as List<PlexButlerTask>;
         _isLoadingMaintenance = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _serverEpoch || _selectedServerId != sid) return;
       setState(() {
         _isLoadingMaintenance = false;
         _maintenanceError = localizedErrorReason(e);
@@ -264,19 +422,23 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
   Future<void> _loadPreferences() async {
     final client = _resolveSelectedClient();
     if (client == null) return;
+    final epoch = _serverEpoch;
+    final sid = client.serverId;
+    final abort = _ensureLoadAbort();
     setStateIfMounted(() {
       _isLoadingPrefs = true;
       _prefsError = null;
     });
     try {
-      final prefs = await client.fetchAllServerPreferences();
-      if (!mounted) return;
+      final prefs = await client.fetchAllServerPreferences(abort: abort, allowEndpointFailover: false);
+      if (!mounted || epoch != _serverEpoch || _selectedServerId != sid) return;
       setState(() {
+        _dataServerId = sid;
         _prefs = prefs;
         _isLoadingPrefs = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _serverEpoch || _selectedServerId != sid) return;
       setState(() {
         _isLoadingPrefs = false;
         _prefsError = localizedErrorReason(e);
@@ -285,7 +447,8 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
   }
 
   Future<void> _openPlexWebAdmin(PlexClient client) async {
-    final url = Uri.parse(client.buildPlexWebAdminUrl(_identity?.machineIdentifier ?? ''));
+    final machineId = (_dataServerId == client.serverId) ? (_identity?.machineIdentifier ?? '') : '';
+    final url = Uri.parse(client.buildPlexWebAdminUrl(machineId));
     if (await canLaunchUrl(url)) {
       await launchUrl(url, mode: LaunchMode.externalApplication);
     } else if (mounted) {
@@ -293,79 +456,80 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
     }
   }
 
+  String _formatAdminError(Object e, {bool isTerminate = false}) {
+    if (isTerminate && e is MediaServerHttpException && (e.statusCode == 401 || e.statusCode == 403)) {
+      return 'Stream termination requires server owner + Plex Pass';
+    }
+    return localizedErrorReason(e);
+  }
+
   Future<void> _runGuardedAction(
     String actionKey,
     Future<void> Function(PlexClient client) body, {
     required String successMessage,
     bool reloadOverview = false,
+    bool isTerminate = false,
   }) async {
     final client = _resolveSelectedClient();
-    if (client == null || _busyActionKeys.contains(actionKey)) return;
-    setState(() => _busyActionKeys.add(actionKey));
+    if (client == null) return;
+    final sid = client.serverId;
+    final epoch = _serverEpoch;
+    if (_dataServerId != sid) {
+      showErrorSnackBar(context, 'Server changed — refreshing dashboard state first');
+      _syncSelectedServerAndLoad(full: true);
+      return;
+    }
+    final scopedKey = _scopedKey(sid, actionKey);
+    if (_busyActionKeys.contains(scopedKey)) return;
+    setState(() => _busyActionKeys.add(scopedKey));
     try {
       await body(client);
-      if (!mounted) return;
+      if (!mounted || epoch != _serverEpoch || _selectedServerId != sid) return;
       showSuccessSnackBar(context, successMessage);
       if (reloadOverview) unawaited(_loadOverview(silent: true));
     } catch (e) {
-      if (mounted) showErrorSnackBar(context, localizedErrorReason(e));
+      if (mounted && epoch == _serverEpoch && _selectedServerId == sid) {
+        showErrorSnackBar(context, _formatAdminError(e, isTerminate: isTerminate));
+      }
     } finally {
-      if (mounted) setState(() => _busyActionKeys.remove(actionKey));
+      if (mounted) setState(() => _busyActionKeys.remove(scopedKey));
     }
   }
 
   Future<void> _promptTerminateSession(PlexActiveSession session) async {
-    final reasonController = TextEditingController();
-    final confirmed = await showDialog<bool>(
+    if (!session.hasTerminatableSessionId) return;
+    final reason = await showScopedDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Terminate Playback Stream'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Stop "${session.displayTitle}" for ${session.userTitle} (${session.playerTitle})?'),
-            const SizedBox(height: 12),
-            TextField(
-              controller: reasonController,
-              decoration: const InputDecoration(
-                labelText: 'Optional message to viewer',
-                hintText: 'Server maintenance in progress',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Theme.of(dialogContext).colorScheme.error),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Terminate'),
-          ),
-        ],
-      ),
+      builder: (_) => _TerminateSessionDialog(session: session),
     );
-    final reason = reasonController.text;
-    reasonController.dispose();
-    if (confirmed != true || !mounted) return;
+    if (reason == null || !mounted) return;
 
     await _runGuardedAction(
       'terminate:${session.sessionId}',
       (client) => client.terminateSession(sessionId: session.sessionId, reason: reason),
       successMessage: 'Terminated stream for ${session.userTitle}',
       reloadOverview: true,
+      isTerminate: true,
     );
   }
 
   Future<void> _savePreferenceValue(PlexServerPref pref, String newValue) async {
     final client = _resolveSelectedClient();
-    if (client == null || _savingPrefIds.contains(pref.id)) return;
+    if (client == null) return;
+    final sid = client.serverId;
+    final epoch = _serverEpoch;
+    if (_dataServerId != sid) {
+      showErrorSnackBar(context, 'Server changed — refreshing preferences first');
+      unawaited(_loadPreferences());
+      return;
+    }
+    final scopedKey = _scopedKey(sid, pref.id);
+    if (_savingPrefKeys.contains(scopedKey)) return;
     final previous = pref.value;
     if (previous == newValue) return;
 
     setState(() {
-      _savingPrefIds.add(pref.id);
+      _savingPrefKeys.add(scopedKey);
       _prefs = [
         for (final p in _prefs)
           if (p.id == pref.id) p.copyWith(value: newValue) else p,
@@ -374,89 +538,120 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
 
     try {
       await client.updateServerPreferences({pref.id: newValue});
-      if (mounted) {
-        showSuccessSnackBar(context, 'Saved ${pref.label}');
-      }
+      if (!mounted || epoch != _serverEpoch || _selectedServerId != sid) return;
+      showSuccessSnackBar(context, 'Saved ${pref.label}');
     } catch (e) {
-      if (mounted) {
+      if (mounted && epoch == _serverEpoch && _selectedServerId == sid) {
         setState(() {
           _prefs = [
             for (final p in _prefs)
-              if (p.id == pref.id) p.copyWith(value: previous) else p,
+              if (p.id == pref.id && p.value == newValue) p.copyWith(value: previous) else p,
           ];
         });
         showErrorSnackBar(context, 'Failed to update ${pref.label}: ${localizedErrorReason(e)}');
       }
     } finally {
-      if (mounted) setState(() => _savingPrefIds.remove(pref.id));
+      if (mounted) setState(() => _savingPrefKeys.remove(scopedKey));
     }
   }
 
   Future<void> _promptEditScalarPref(PlexServerPref pref) async {
+    final isText = pref.type == 'text';
     final result = await showTextInputDialog(
       context,
       title: pref.label,
       labelText: '${pref.id} (${pref.type})',
       hintText: 'Default: ${pref.defaultValue}',
       initialValue: pref.value,
+      allowEmpty: isText,
+      obscureText: pref.isSensitive,
+      validator: (text) {
+        final trimmed = text.trim();
+        if (pref.type == 'int' && int.tryParse(trimmed) == null) {
+          return 'Expected an integer value';
+        }
+        if (pref.type == 'double') {
+          final parsed = double.tryParse(trimmed);
+          if (parsed == null || !parsed.isFinite) {
+            return 'Expected a finite numeric value';
+          }
+        }
+        return null;
+      },
     );
     if (result == null || !mounted) return;
-    final trimmed = result.trim();
-    if (pref.type == 'int' && int.tryParse(trimmed) == null) {
-      showErrorSnackBar(context, 'Expected an integer value');
-      return;
+    final String normalized;
+    if (pref.type == 'int') {
+      normalized = int.parse(result.trim()).toString();
+    } else if (pref.type == 'double') {
+      normalized = double.parse(result.trim()).toString();
+    } else {
+      normalized = result;
     }
-    if (pref.type == 'double' && double.tryParse(trimmed) == null) {
-      showErrorSnackBar(context, 'Expected a numeric value');
-      return;
-    }
-    await _savePreferenceValue(pref, pref.type == 'text' ? result : trimmed);
+    await _savePreferenceValue(pref, normalized);
   }
 
   KeyEventResult _handleRootKeyEvent(FocusNode _, KeyEvent event) {
-    if (!widget.standalone && event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-      final primary = FocusManager.instance.primaryFocus;
-      final inTextField = primary?.context?.widget is EditableText;
-      if (!inTextField) {
-        MainScreenFocusScope.focusSidebarOf(context);
-        return KeyEventResult.handled;
+    if (widget.standalone) {
+      final refreshResult = handlePageRefreshShortcut(event, _refreshCurrentSubTab);
+      if (refreshResult != KeyEventResult.ignored) return refreshResult;
+      if (!isTextEditingFocused()) {
+        final backResult = handleBackKeyNavigation(context, event);
+        if (backResult != KeyEventResult.ignored) return backResult;
       }
+      return KeyEventResult.ignored;
+    }
+
+    if (isTextEditingFocused()) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+      final movedInside = FocusScope.of(context).focusInDirection(TraversalDirection.left);
+      if (!movedInside) {
+        MainScreenFocusScope.focusSidebarOf(context);
+      }
+      return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
   }
 
   @override
   Widget build(BuildContext context) {
-    final multiServer = context.watch<MultiServerProvider>();
-    final ownedIds = multiServer.ownedOnlinePlexServerIds;
+    final multiServer = context.watch<MultiServerProvider?>();
+    final activeProfile = context.watch<ActiveProfileProvider?>()?.active;
+    final allowed = isPlexServerDashboardAllowed(multiServer: multiServer, activeProfile: activeProfile);
+    final ownedIds = allowed ? (multiServer?.ownedOnlinePlexServerIds ?? const <String>[]) : const <String>[];
 
-    if (ownedIds.isEmpty) {
-      return Scaffold(
-        body: CustomScrollView(
-          slivers: [
-            CustomAppBar(
-              title: const Text('Plex Server Dashboard'),
-              automaticallyImplyLeading: widget.standalone,
-              pinned: true,
-            ),
-            const SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('No owned online Plex Media Server is currently connected.'),
+    if (ownedIds.isEmpty || multiServer == null) {
+      return Focus(
+        onKeyEvent: _handleRootKeyEvent,
+        child: Scaffold(
+          body: CustomScrollView(
+            slivers: [
+              CustomAppBar(
+                title: const Text('Plex Server Dashboard'),
+                automaticallyImplyLeading: widget.standalone,
+                pinned: true,
+              ),
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text('No owned online Plex Media Server is currently connected.'),
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     }
 
-    if (_selectedServerId == null || !ownedIds.contains(_selectedServerId)) {
-      _selectedServerId = ownedIds.first;
-    }
-    final client = multiServer.getPlexClientForServer(ServerId(_selectedServerId!));
+    final effectiveId = (_selectedServerId != null && ownedIds.contains(_selectedServerId))
+        ? _selectedServerId!
+        : ownedIds.first;
+    final client = multiServer.getPlexClientForServer(ServerId(effectiveId));
 
     return Focus(
       onKeyEvent: _handleRootKeyEvent,
@@ -469,37 +664,35 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
               const SizedBox(width: 10),
               Flexible(
                 child: Text(
-                  _identity?.friendlyName ?? 'Plex Server Dashboard',
+                  (_dataServerId == effectiveId ? _identity?.friendlyName : null) ?? 'Plex Server Dashboard',
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
               if (ownedIds.length > 1) ...[
                 const SizedBox(width: 12),
-                DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _selectedServerId,
-                    items: [
-                      for (final id in ownedIds)
-                        DropdownMenuItem(
-                          value: id,
-                          child: Text(multiServer.serverManager.serverDisplayName(ServerId(id))),
-                        ),
-                    ],
-                    onChanged: (next) {
-                      if (next == null || next == _selectedServerId) return;
-                      setState(() {
-                        _selectedServerId = next;
-                        _identity = null;
-                        _sessions = const [];
-                        _activities = const [];
-                        _resources = const [];
-                        _bandwidth = const [];
-                        _libraries = const [];
-                        _butlerTasks = const [];
-                        _prefs = const [];
-                      });
-                      _syncSelectedServerAndLoad(full: true);
-                    },
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 220),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        isExpanded: true,
+                        value: effectiveId,
+                        items: [
+                          for (final id in ownedIds)
+                            DropdownMenuItem(
+                              value: id,
+                              child: Text(
+                                multiServer.serverManager.serverDisplayName(ServerId(id)),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (next) {
+                          if (next == null || next == _selectedServerId) return;
+                          _switchServer(next, triggerLoad: true);
+                        },
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -522,13 +715,25 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
               onPressed: _refreshCurrentSubTab,
             ),
             if (client != null)
-              Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: FilledButton.tonalIcon(
-                  onPressed: () => unawaited(_openPlexWebAdmin(client)),
-                  icon: const AppIcon(Symbols.open_in_new_rounded, size: 18),
-                  label: const Text('Web Admin'),
-                ),
+              LayoutBuilder(
+                builder: (context, _) {
+                  final compact = MediaQuery.sizeOf(context).width < 640;
+                  if (compact) {
+                    return IconButton(
+                      tooltip: 'Web Admin',
+                      onPressed: () => unawaited(_openPlexWebAdmin(client)),
+                      icon: const AppIcon(Symbols.open_in_new_rounded, size: 18),
+                    );
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => unawaited(_openPlexWebAdmin(client)),
+                      icon: const AppIcon(Symbols.open_in_new_rounded, size: 18),
+                      label: const Text('Web Admin'),
+                    ),
+                  );
+                },
               ),
           ],
           bottom: TabBar(
@@ -575,8 +780,10 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
 
     final latestResource = _resources.isNotEmpty ? _resources.last : null;
     final bwSeries = _aggregateBandwidthBuckets(_bandwidth);
-    final latestLanMbps = bwSeries.isNotEmpty ? bwSeries.last.lanMbps : 0.0;
-    final latestWanMbps = bwSeries.isNotEmpty ? bwSeries.last.wanMbps : 0.0;
+    final refEpochSec = latestResource?.at ?? (DateTime.now().millisecondsSinceEpoch ~/ 1000);
+    final bwIsFresh = bwSeries.isNotEmpty && (bwSeries.last.at >= refEpochSec - 18 || _sessions.isNotEmpty);
+    final latestLanMbps = bwIsFresh ? bwSeries.last.lanMbps : 0.0;
+    final latestWanMbps = bwIsFresh ? bwSeries.last.wanMbps : 0.0;
 
     return RefreshIndicator(
       onRefresh: () => _loadOverview(silent: false),
@@ -632,7 +839,14 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
                   secondarySeries: [for (final b in bwSeries) b.wanMbps],
                   maxY: math.max(
                     10.0,
-                    bwSeries.fold<double>(0, (m, b) => math.max(m, math.max(b.lanMbps, b.wanMbps))) * 1.15,
+                    bwSeries.fold<double>(
+                          0,
+                          (m, b) => math.max(
+                            m,
+                            math.max(b.lanMbps.isFinite ? b.lanMbps : 0, b.wanMbps.isFinite ? b.wanMbps : 0),
+                          ),
+                        ) *
+                        1.15,
                   ),
                 ),
               ];
@@ -688,7 +902,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
             _buildEmptyCard(context, 'No background tasks running.')
           else
             for (final activity in _activities) ...[
-              _buildActivityCard(context, activity),
+              _buildActivityCard(context, client, activity),
               const SizedBox(height: 8),
             ],
         ],
@@ -702,6 +916,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
     for (final sample in raw) {
       final prev = byTime[sample.at] ?? (lan: 0.0, wan: 0.0);
       final mbps = sample.megabitsPerSecond;
+      if (!mbps.isFinite || mbps < 0) continue;
       byTime[sample.at] = sample.lan ? (lan: prev.lan + mbps, wan: prev.wan) : (lan: prev.lan, wan: prev.wan + mbps);
     }
     final keys = byTime.keys.toList()..sort();
@@ -769,6 +984,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
   }) {
     final tk = tokens(context);
     final scheme = Theme.of(context).colorScheme;
+    final safeProgress = progress.isFinite ? progress.clamp(0.0, 1.0) : 0.0;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -798,7 +1014,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
           const SizedBox(height: 8),
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(value: progress.clamp(0.0, 1.0), minHeight: 6),
+            child: LinearProgressIndicator(value: safeProgress, minHeight: 6),
           ),
           const SizedBox(height: 12),
           SizedBox(
@@ -845,7 +1061,8 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
       if (session.transcodeHwEncodeTitle != null) 'Enc: ${session.transcodeHwEncodeTitle}',
     ];
 
-    final isTerminating = _busyActionKeys.contains('terminate:${session.sessionId}');
+    final isTerminating = _busyActionKeys.contains(_scopedKey(client.serverId, 'terminate:${session.sessionId}'));
+    final canTerminate = session.hasTerminatableSessionId && !isTerminating;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -945,19 +1162,24 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
           ),
           const SizedBox(width: 8),
           IconButton(
-            tooltip: 'Terminate stream',
-            onPressed: isTerminating ? null : () => unawaited(_promptTerminateSession(session)),
-            icon: AppIcon(Symbols.stop_circle_rounded, color: scheme.error),
+            tooltip: session.hasTerminatableSessionId
+                ? 'Terminate stream'
+                : 'Stream cannot be terminated remotely (no PMS Session.id)',
+            onPressed: canTerminate ? () => unawaited(_promptTerminateSession(session)) : null,
+            icon: AppIcon(
+              Symbols.stop_circle_rounded,
+              color: session.hasTerminatableSessionId ? scheme.error : tk.textMuted,
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildActivityCard(BuildContext context, PlexActivity activity) {
+  Widget _buildActivityCard(BuildContext context, PlexClient client, PlexActivity activity) {
     final tk = tokens(context);
     final scheme = Theme.of(context).colorScheme;
-    final busy = _busyActionKeys.contains('activity:${activity.uuid}');
+    final busy = _busyActionKeys.contains(_scopedKey(client.serverId, 'activity:${activity.uuid}'));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
@@ -999,14 +1221,21 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
               tooltip: 'Cancel activity',
               onPressed: busy
                   ? null
-                  : () => unawaited(
-                      _runGuardedAction(
+                  : () async {
+                      final ok = await showDeleteConfirmation(
+                        context,
+                        title: 'Cancel Background Activity',
+                        message: 'Stop "${activity.title}" while it is in progress?',
+                        confirmText: 'Cancel Task',
+                      );
+                      if (!ok || !mounted) return;
+                      await _runGuardedAction(
                         'activity:${activity.uuid}',
-                        (client) => client.cancelActivity(activity.uuid),
+                        (c) => c.cancelActivity(activity.uuid),
                         successMessage: 'Cancelled ${activity.title}',
                         reloadOverview: true,
-                      ),
-                    ),
+                      );
+                    },
               icon: AppIcon(Symbols.cancel_rounded, color: scheme.error),
             ),
           ],
@@ -1027,6 +1256,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
 
     final tk = tokens(context);
     final scheme = Theme.of(context).colorScheme;
+    final sid = client.serverId;
 
     return RefreshIndicator(
       onRefresh: _loadMaintenance,
@@ -1060,7 +1290,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
                       runSpacing: 8,
                       children: [
                         FilledButton.tonalIcon(
-                          onPressed: _busyActionKeys.contains('scan:${lib.id}')
+                          onPressed: _busyActionKeys.contains(_scopedKey(sid, 'scan:${lib.id}'))
                               ? null
                               : () => unawaited(
                                   _runGuardedAction(
@@ -1074,7 +1304,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
                           label: const Text('Scan Files'),
                         ),
                         OutlinedButton.icon(
-                          onPressed: _busyActionKeys.contains('refresh:${lib.id}')
+                          onPressed: _busyActionKeys.contains(_scopedKey(sid, 'refresh:${lib.id}'))
                               ? null
                               : () => unawaited(
                                   _runGuardedAction(
@@ -1088,7 +1318,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
                           label: const Text('Force Refresh Metadata'),
                         ),
                         OutlinedButton.icon(
-                          onPressed: _busyActionKeys.contains('analyze:${lib.id}')
+                          onPressed: _busyActionKeys.contains(_scopedKey(sid, 'analyze:${lib.id}'))
                               ? null
                               : () => unawaited(
                                   _runGuardedAction(
@@ -1103,7 +1333,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
                         ),
                         OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(foregroundColor: scheme.error),
-                          onPressed: _busyActionKeys.contains('trash:${lib.id}')
+                          onPressed: _busyActionKeys.contains(_scopedKey(sid, 'trash:${lib.id}'))
                               ? null
                               : () async {
                                   final ok = await showDeleteConfirmation(
@@ -1150,7 +1380,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
               runSpacing: 10,
               children: [
                 FilledButton.tonalIcon(
-                  onPressed: _busyActionKeys.contains('db:optimize')
+                  onPressed: _busyActionKeys.contains(_scopedKey(sid, 'db:optimize'))
                       ? null
                       : () => unawaited(
                           _runGuardedAction(
@@ -1164,7 +1394,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
                   label: const Text('Optimize Database'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _busyActionKeys.contains('db:bundles')
+                  onPressed: _busyActionKeys.contains(_scopedKey(sid, 'db:bundles'))
                       ? null
                       : () => unawaited(
                           _runGuardedAction(
@@ -1178,30 +1408,44 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
                   label: const Text('Clean Old Bundles'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _busyActionKeys.contains('db:caches')
+                  onPressed: _busyActionKeys.contains(_scopedKey(sid, 'db:caches'))
                       ? null
-                      : () => unawaited(
-                          _runGuardedAction(
+                      : () async {
+                          final ok = await showDeleteConfirmation(
+                            context,
+                            title: 'Clear Server Caches',
+                            message: 'Flush all cached HTTP/photo transcode artifacts on this Plex Media Server?',
+                            confirmText: 'Clear Caches',
+                          );
+                          if (!ok || !mounted) return;
+                          await _runGuardedAction(
                             'db:caches',
                             (c) => c.deleteLibraryCaches(),
                             successMessage: 'Cleared server caches',
-                          ),
-                        ),
+                          );
+                        },
                   icon: const AppIcon(Symbols.layers_clear_rounded, size: 18),
                   label: const Text('Clear Server Caches'),
                 ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(foregroundColor: scheme.error),
-                  onPressed: _busyActionKeys.contains('butler:stop_all')
+                  onPressed: _busyActionKeys.contains(_scopedKey(sid, 'butler:stop_all'))
                       ? null
-                      : () => unawaited(
-                          _runGuardedAction(
+                      : () async {
+                          final ok = await showDeleteConfirmation(
+                            context,
+                            title: 'Stop Active Butler Tasks',
+                            message: 'Abort all currently running Butler maintenance jobs on this server?',
+                            confirmText: 'Stop Tasks',
+                          );
+                          if (!ok || !mounted) return;
+                          await _runGuardedAction(
                             'butler:stop_all',
                             (c) => c.stopAllButlerTasks(),
                             successMessage: 'Stopped active Butler tasks',
                             reloadOverview: true,
-                          ),
-                        ),
+                          );
+                        },
                   icon: AppIcon(Symbols.stop_rounded, size: 18, color: scheme.error),
                   label: const Text('Stop Active Butler Tasks'),
                 ),
@@ -1231,18 +1475,26 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              Flexible(
-                                child: Text(task.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                              ),
-                              if (task.intervalDays > 0) ...[
-                                const SizedBox(width: 8),
+                              Text(task.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                              if (task.intervalDays > 0)
                                 Text(
                                   'Every ${task.intervalDays}d',
                                   style: TextStyle(fontSize: 11, color: tk.textMuted),
                                 ),
-                              ],
+                              if (!task.enabled)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: scheme.surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text('Disabled', style: TextStyle(fontSize: 10, color: tk.textMuted)),
+                                ),
                             ],
                           ),
                           if (task.description.isNotEmpty) ...[
@@ -1254,7 +1506,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
                     ),
                     const SizedBox(width: 10),
                     FilledButton.tonal(
-                      onPressed: _busyActionKeys.contains('butler:${task.name}')
+                      onPressed: _busyActionKeys.contains(_scopedKey(sid, 'butler:${task.name}'))
                           ? null
                           : () => unawaited(
                               _runGuardedAction(
@@ -1377,22 +1629,22 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
         const Divider(height: 1),
         Expanded(
           child: filtered.isEmpty
-              ? Center(child: Text('No server preferences match the current filter.'))
+              ? const Center(child: Text('No server preferences match the current filter.'))
               : ListView.separated(
                   padding: const EdgeInsets.all(16),
                   itemCount: filtered.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) => _buildPreferenceTile(context, filtered[index]),
+                  itemBuilder: (context, index) => _buildPreferenceTile(context, client, filtered[index]),
                 ),
         ),
       ],
     );
   }
 
-  Widget _buildPreferenceTile(BuildContext context, PlexServerPref pref) {
+  Widget _buildPreferenceTile(BuildContext context, PlexClient client, PlexServerPref pref) {
     final tk = tokens(context);
     final scheme = Theme.of(context).colorScheme;
-    final saving = _savingPrefIds.contains(pref.id);
+    final saving = _savingPrefKeys.contains(_scopedKey(client.serverId, pref.id));
 
     Widget control;
     if (pref.isBool) {
@@ -1402,28 +1654,33 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
       );
     } else if (pref.enumOptions.isNotEmpty) {
       final hasCurrent = pref.enumOptions.any((o) => o.value == pref.value);
-      control = DropdownButton<String>(
-        value: hasCurrent ? pref.value : null,
-        hint: Text(pref.value),
-        items: [
-          for (final opt in pref.enumOptions)
-            DropdownMenuItem(value: opt.value, child: Text(opt.label)),
-        ],
-        onChanged: saving
-            ? null
-            : (next) {
-                if (next != null) unawaited(_savePreferenceValue(pref, next));
-              },
+      control = ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 220),
+        child: DropdownButton<String>(
+          isExpanded: true,
+          value: hasCurrent ? pref.value : null,
+          hint: Text(pref.value.isEmpty ? '(default)' : pref.value, overflow: TextOverflow.ellipsis),
+          items: [
+            for (final opt in pref.enumOptions)
+              DropdownMenuItem(
+                value: opt.value,
+                child: Text(opt.label, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: saving
+              ? null
+              : (next) {
+                  if (next != null) unawaited(_savePreferenceValue(pref, next));
+                },
+        ),
       );
     } else {
+      final displayValue = pref.value.isEmpty ? '(empty)' : (pref.isSensitive ? '••••••••' : pref.value);
       control = OutlinedButton(
         onPressed: saving ? null : () => unawaited(_promptEditScalarPref(pref)),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 180),
-          child: Text(
-            pref.value.isEmpty ? '(empty)' : pref.value,
-            overflow: TextOverflow.ellipsis,
-          ),
+          child: Text(displayValue, overflow: TextOverflow.ellipsis),
         ),
       );
     }
@@ -1492,7 +1749,7 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
           ),
           if (pref.isModified)
             IconButton(
-              tooltip: 'Reset to default (${pref.defaultValue})',
+              tooltip: pref.isSensitive ? 'Reset to default' : 'Reset to default (${pref.defaultValue})',
               onPressed: saving ? null : () => unawaited(_savePreferenceValue(pref, pref.defaultValue)),
               icon: const AppIcon(Symbols.restart_alt_rounded, size: 18),
             ),
@@ -1561,6 +1818,57 @@ class _PlexServerDashboardScreenState extends State<PlexServerDashboardScreen>
   }
 }
 
+class _TerminateSessionDialog extends StatefulWidget {
+  final PlexActiveSession session;
+
+  const _TerminateSessionDialog({required this.session});
+
+  @override
+  State<_TerminateSessionDialog> createState() => _TerminateSessionDialogState();
+}
+
+class _TerminateSessionDialogState extends State<_TerminateSessionDialog> {
+  final TextEditingController _reasonController = TextEditingController();
+
+  @override
+  void dispose() {
+    _reasonController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    return AlertDialog(
+      title: const Text('Terminate Playback Stream'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Stop "${session.displayTitle}" for ${session.userTitle} (${session.playerTitle})?'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _reasonController,
+            decoration: const InputDecoration(
+              labelText: 'Optional message to viewer',
+              hintText: 'Server maintenance in progress',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
+          onPressed: () => Navigator.pop(context, _reasonController.text),
+          child: const Text('Terminate'),
+        ),
+      ],
+    );
+  }
+}
+
 class _DualSparklinePainter extends CustomPainter {
   final List<double> primary;
   final List<double> secondary;
@@ -1578,7 +1886,7 @@ class _DualSparklinePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (size.width <= 0 || size.height <= 0 || maxY <= 0) return;
+    if (size.width <= 0 || size.height <= 0 || !maxY.isFinite || maxY <= 0) return;
     _drawSeries(canvas, size, primary, primaryColor, fillAlpha: 0.16, strokeWidth: 2.0);
     _drawSeries(canvas, size, secondary, secondaryColor, fillAlpha: 0.0, strokeWidth: 1.5);
   }
@@ -1591,17 +1899,26 @@ class _DualSparklinePainter extends CustomPainter {
     required double fillAlpha,
     required double strokeWidth,
   }) {
-    if (values.length < 2) return;
+    if (values.isEmpty) return;
     final path = Path();
-    final stepX = size.width / (values.length - 1);
-    for (var i = 0; i < values.length; i++) {
-      final x = i * stepX;
-      final norm = (values[i] / maxY).clamp(0.0, 1.0);
+    if (values.length == 1) {
+      final v = values.first.isFinite ? values.first : 0.0;
+      final norm = (v / maxY).clamp(0.0, 1.0);
       final y = size.height - norm * (size.height - 2) - 1;
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
+      path.moveTo(0, y);
+      path.lineTo(size.width, y);
+    } else {
+      final stepX = size.width / (values.length - 1);
+      for (var i = 0; i < values.length; i++) {
+        final x = i * stepX;
+        final v = values[i].isFinite ? values[i] : 0.0;
+        final norm = (v / maxY).clamp(0.0, 1.0);
+        final y = size.height - norm * (size.height - 2) - 1;
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
       }
     }
     if (fillAlpha > 0) {
@@ -1623,8 +1940,8 @@ class _DualSparklinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _DualSparklinePainter old) {
-    return old.primary != primary ||
-        old.secondary != secondary ||
+    return !listEquals(old.primary, primary) ||
+        !listEquals(old.secondary, secondary) ||
         old.maxY != maxY ||
         old.primaryColor != primaryColor ||
         old.secondaryColor != secondaryColor;

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../media/media_server_client.dart';
 import '../mixins/disposable_change_notifier_mixin.dart';
+import '../profiles/profile.dart';
 import '../services/plex_client.dart';
 import '../services/data_aggregation_service.dart';
 import '../services/multi_server_manager.dart';
@@ -213,6 +214,20 @@ class MultiServerProvider extends ChangeNotifier with DisposableChangeNotifierMi
   @override
   void dispose() {
     _statusSubscription?.cancel();
+    _onlineServersListeners.clear();
     super.dispose();
   }
+}
+
+/// Shared role gate for the Native Plex Server Dashboard: requires at least one
+/// owned online Plex server AND excludes non-admin managed Plex Home profiles.
+bool isPlexServerDashboardAllowed({
+  required MultiServerProvider? multiServer,
+  required Profile? activeProfile,
+}) {
+  if (!(multiServer?.hasOwnedOnlinePlexServers ?? false)) return false;
+  if (activeProfile != null && activeProfile.isPlexHome && !activeProfile.plexAdmin) {
+    return false;
+  }
+  return true;
 }

@@ -1,13 +1,19 @@
 part of '../media_detail_screen.dart';
 
 extension _MediaDetailActionButtons on _MediaDetailScreenState {
-  Widget _buildActionButtons(MediaItem metadata) {
+  Widget _buildActionButtons(MediaItem metadata, {bool centerAlign = false}) {
     // Tie asynchronous playback prompts to the actionable subtree, not the
     // route's State: a deleted first-route detail intentionally stays mounted.
-    return Builder(builder: (context) => _buildAvailableActionButtons(context, metadata));
+    return Builder(
+      builder: (context) => _buildAvailableActionButtons(context, metadata, centerAlign: centerAlign),
+    );
   }
 
-  Widget _buildAvailableActionButtons(BuildContext context, MediaItem metadata) {
+  Widget _buildAvailableActionButtons(
+    BuildContext context,
+    MediaItem metadata, {
+    bool centerAlign = false,
+  }) {
     final isTv = PlatformDetector.isTV();
     final tvScale = TvLayoutConstants.scaleOf(context);
     final actionSize = isTv ? _tvDetailActionSize * tvScale : 48.0;
@@ -399,7 +405,7 @@ extension _MediaDetailActionButtons on _MediaDetailScreenState {
     // never compact because of it. On TV the hero is a 60% column, so the
     // status is placed at the screen edge by _buildTvDetailScreen instead.
     Widget? tracksStatusFor(List<FocusableAction> actions, double maxWidth) {
-      if (isTv || !maxWidth.isFinite) return null;
+      if (isTv || centerAlign || !maxWidth.isFinite) return null;
       final remaining = maxWidth - estimatedRowWidth(actions) - gap;
       if (remaining < 160) return null;
       return _buildPlaybackTracksStatus(context, metadata, isTv: false, tvScale: tvScale, maxWidth: remaining);

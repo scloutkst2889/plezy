@@ -5,15 +5,29 @@ mixin _PlexServerAdminMethods on _PlexClientInternals {
   PlexConfig get config;
 
   /// Fetch root Plex Media Server identity & active transcoder counter (`GET /`).
-  Future<PlexServerIdentityInfo> fetchServerIdentityInfo({AbortController? abort}) async {
-    final response = await _getWithFailover('/', abort: abort);
+  Future<PlexServerIdentityInfo> fetchServerIdentityInfo({
+    AbortController? abort,
+    bool allowEndpointFailover = false,
+  }) async {
+    final response = await _getWithFailover(
+      '/',
+      abort: abort,
+      allowEndpointFailover: allowEndpointFailover,
+    );
     final container = _getMediaContainer(response) ?? const <String, dynamic>{};
     return PlexServerIdentityInfo.fromJson(container);
   }
 
   /// Fetch currently playing / paused / buffering streams (`GET /status/sessions`).
-  Future<List<PlexActiveSession>> fetchActiveSessions({AbortController? abort}) async {
-    final response = await _getWithFailover('/status/sessions', abort: abort);
+  Future<List<PlexActiveSession>> fetchActiveSessions({
+    AbortController? abort,
+    bool allowEndpointFailover = false,
+  }) async {
+    final response = await _getWithFailover(
+      '/status/sessions',
+      abort: abort,
+      allowEndpointFailover: allowEndpointFailover,
+    );
     final container = _getMediaContainer(response);
     final metadataList = container?['Metadata'];
     if (metadataList is! List) return const [];
@@ -42,11 +56,16 @@ mixin _PlexServerAdminMethods on _PlexClientInternals {
   }
 
   /// Fetch recent host & PMS CPU/RAM utilization samples (`GET /statistics/resources`).
-  Future<List<PlexResourceSample>> fetchResourceStatistics({int timespan = 6, AbortController? abort}) async {
+  Future<List<PlexResourceSample>> fetchResourceStatistics({
+    int timespan = 6,
+    AbortController? abort,
+    bool allowEndpointFailover = false,
+  }) async {
     final response = await _getWithFailover(
       '/statistics/resources',
       queryParameters: {'timespan': timespan},
       abort: abort,
+      allowEndpointFailover: allowEndpointFailover,
     );
     final container = _getMediaContainer(response);
     final list = container?['StatisticsResources'];
@@ -59,11 +78,16 @@ mixin _PlexServerAdminMethods on _PlexClientInternals {
   }
 
   /// Fetch recent LAN/WAN bandwidth samples (`GET /statistics/bandwidth`).
-  Future<List<PlexBandwidthSample>> fetchBandwidthStatistics({int timespan = 6, AbortController? abort}) async {
+  Future<List<PlexBandwidthSample>> fetchBandwidthStatistics({
+    int timespan = 6,
+    AbortController? abort,
+    bool allowEndpointFailover = false,
+  }) async {
     final response = await _getWithFailover(
       '/statistics/bandwidth',
       queryParameters: {'timespan': timespan},
       abort: abort,
+      allowEndpointFailover: allowEndpointFailover,
     );
     final container = _getMediaContainer(response);
     final list = container?['StatisticsBandwidth'];
@@ -76,8 +100,15 @@ mixin _PlexServerAdminMethods on _PlexClientInternals {
   }
 
   /// Fetch scheduled Butler maintenance tasks (`GET /butler`).
-  Future<List<PlexButlerTask>> fetchButlerTasks({AbortController? abort}) async {
-    final response = await _getWithFailover('/butler', abort: abort);
+  Future<List<PlexButlerTask>> fetchButlerTasks({
+    AbortController? abort,
+    bool allowEndpointFailover = false,
+  }) async {
+    final response = await _getWithFailover(
+      '/butler',
+      abort: abort,
+      allowEndpointFailover: allowEndpointFailover,
+    );
     final data = response.data;
     Object? rawList;
     if (data is Map) {
@@ -140,8 +171,13 @@ mixin _PlexServerAdminMethods on _PlexClientInternals {
   Future<List<PlexServerPref>> fetchAllServerPreferences({
     bool includeHidden = false,
     AbortController? abort,
+    bool allowEndpointFailover = false,
   }) async {
-    final response = await _getWithFailover('/:/prefs', abort: abort);
+    final response = await _getWithFailover(
+      '/:/prefs',
+      abort: abort,
+      allowEndpointFailover: allowEndpointFailover,
+    );
     final container = _getMediaContainer(response);
     final list = container?['Setting'];
     if (list is! List) return const [];
@@ -161,6 +197,9 @@ mixin _PlexServerAdminMethods on _PlexClientInternals {
     if (updates.isEmpty) return;
     final response = await _http.put('/:/prefs', queryParameters: updates);
     throwIfHttpError(response);
+    if (this is PlexClient) {
+      (this as PlexClient).applyUpdatedServerPrefsLocally(updates);
+    }
   }
 
   /// Token-free local/remote Plex Web Admin URL for advanced server configuration

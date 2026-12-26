@@ -305,10 +305,11 @@ Future<void> logoutAllProfiles(BuildContext context) async {
   await scope.profileRegistry.clear();
   await scope.connections.clear();
   await scope.plexHome.clearAll();
-  await scope.storage.clearActiveProfileId();
+  await scope.active.clearActiveProfile();
   await scope.storage.clearAllProfileLastUsed();
   await scope.storage.clearAllUserScopedPreferences();
   await scope.database.clearAllWatchActions();
+  await scope.database.clearAllMusicSessions();
   await ApiCache.clearRegisteredVolatile();
   await scope.hiddenLibraries?.refresh();
   playbackState.clearShuffle();

@@ -4662,7 +4662,11 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
                         ],
                       if (showGenres) ...[const SizedBox(height: rowGap), chipRow(genreChips)],
                       if (chipActionGap > 0) SizedBox(height: chipActionGap),
-                      if (showActions) SizedBox(height: actionHeight, child: _buildActionButtons(metadata)),
+                      if (showActions)
+                        SizedBox(
+                          height: actionHeight,
+                          child: _buildActionButtons(metadata, centerAlign: centered),
+                        ),
                     ],
                   ),
                 ),

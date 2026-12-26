@@ -329,7 +329,10 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
         _buildProfilesTile(context),
         if (context.select<AccountPreferencesController, bool>((c) => c.accounts.isNotEmpty))
           _buildAccountPreferencesTile(context),
-        if (context.select<MultiServerProvider, bool>((p) => p.hasOwnedOnlinePlexServers))
+        if (isPlexServerDashboardAllowed(
+          multiServer: context.watch<MultiServerProvider?>(),
+          activeProfile: context.watch<ActiveProfileProvider?>()?.active,
+        ))
           SettingNavigationTile(
             focusNode: _focusTracker.get(_kServerDashboard),
             icon: Symbols.monitoring_rounded,

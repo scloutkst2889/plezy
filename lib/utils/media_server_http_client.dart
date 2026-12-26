@@ -546,7 +546,10 @@ class MediaServerHttpClient {
     // emitted record, so the call site neither needs `redact()` nor should pay
     // for the interpolation in release, where the line is dropped.
     if (!debugLoggingEnabled) return;
-    appLogger.d('$method $uri → $statusCode (${ms}ms)');
+    final loggedUri = (uri.path.endsWith('/:/prefs') && uri.hasQuery)
+        ? uri.replace(queryParameters: {for (final k in uri.queryParameters.keys) k: '<redacted>'})
+        : uri;
+    appLogger.d('$method $loggedUri → $statusCode (${ms}ms)');
   }
 }
 

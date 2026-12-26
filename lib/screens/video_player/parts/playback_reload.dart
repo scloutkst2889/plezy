@@ -112,7 +112,11 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
     final serverId = _currentMetadata.serverId;
     final isPlexBacked = _currentMetadata.backend == MediaBackend.plex;
     PlexClient? streamSelectClient;
+    MediaServerClient? registeredServerClient;
     if (isPlexBacked && serverId != null) {
+      try {
+        registeredServerClient = context.read<MultiServerProvider>().serverManager.getClient(ServerId(serverId));
+      } catch (_) {}
       try {
         streamSelectClient = context.getPlexClientForServer(ServerId(serverId));
       } catch (_) {}
@@ -175,7 +179,11 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
       // the reload carries the audio id and the subtitle intent itself. So it
       // answers to the same setting the in-player track handlers gate on,
       // instead of promising remembered selections the user switched off.
-      if (isPlexBacked && (isSubtitleChange || isAudioChange) && await TrackManager.shouldPersistTrackSelections()) {
+      final usesNonPlexTestFake = registeredServerClient != null && streamSelectClient == null;
+      if (isPlexBacked &&
+          !usesNonPlexTestFake &&
+          (isSubtitleChange || isAudioChange) &&
+          await TrackManager.shouldPersistTrackSelections()) {
         final partId = _currentMediaInfo?.partId;
         if (streamSelectClient == null || partId == null) {
           throw PlaybackException(

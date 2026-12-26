@@ -1,9 +1,17 @@
+import 'dart:math' as math;
+
 import '../../utils/json_utils.dart';
 
 String? nullableString(Object? v) {
   if (v == null) return null;
   final s = v.toString().trim();
   return s.isEmpty ? null : s;
+}
+
+double _finiteClamped(Object? raw, double minVal, double maxVal) {
+  final d = flexibleDouble(raw);
+  if (d == null || !d.isFinite) return minVal;
+  return d.clamp(minVal, maxVal);
 }
 
 /// Root Plex Media Server identity & runtime summary (`GET /` `MediaContainer`).
@@ -54,8 +62,10 @@ class PlexActiveSession {
   final String sessionKey;
 
   /// `Session.id` — required by `/status/sessions/terminate?sessionId=...`.
-  /// Falls back to [sessionKey] when `Session` is omitted (e.g. local music).
+  /// Falls back to [sessionKey] for display/keying when `Session` is omitted,
+  /// while [hasTerminatableSessionId] tracks whether remote termination is supported.
   final String sessionId;
+  final bool hasTerminatableSessionId;
   final String ratingKey;
   final String type;
   final String mediaTitle;
@@ -100,6 +110,7 @@ class PlexActiveSession {
   const PlexActiveSession({
     required this.sessionKey,
     required this.sessionId,
+    this.hasTerminatableSessionId = true,
     required this.ratingKey,
     required this.type,
     required this.mediaTitle,
@@ -238,7 +249,7 @@ class PlexActiveSession {
     }
 
     final sessionKey = stringOrEmpty(json['sessionKey']);
-    final rawSessionId = stringOrEmpty(sessionMap['id']);
+    final rawSessionId = stringOrEmpty(sessionMap['id']).trim();
     final rawRes = nullableString(mediaMap?['videoResolution']);
     final formattedRes = switch (rawRes?.toLowerCase()) {
       null || '' => null,
@@ -265,9 +276,13 @@ class PlexActiveSession {
     final userTitle = stringOrEmpty(userMap['title']).trim();
     final playerTitle = stringOrEmpty(playerMap['title']).trim();
 
+    final rawSpeed = flexibleDouble(transcodeMap?['speed']);
+    final rawProgress = flexibleDouble(transcodeMap?['progress']);
+
     return PlexActiveSession(
       sessionKey: sessionKey,
       sessionId: rawSessionId.isNotEmpty ? rawSessionId : sessionKey,
+      hasTerminatableSessionId: rawSessionId.isNotEmpty,
       ratingKey: stringOrEmpty(json['ratingKey']),
       type: stringOrEmpty(json['type']).toLowerCase(),
       mediaTitle: stringOrEmpty(json['title']),
@@ -279,8 +294,8 @@ class PlexActiveSession {
       thumb: nullableString(json['grandparentThumb']) ??
           nullableString(json['parentThumb']) ??
           nullableString(json['thumb']),
-      durationMs: flexibleIntOrZero(json['duration']),
-      viewOffsetMs: flexibleIntOrZero(json['viewOffset']),
+      durationMs: math.max(0, flexibleIntOrZero(json['duration'])),
+      viewOffsetMs: math.max(0, flexibleIntOrZero(json['viewOffset'])),
       userTitle: userTitle.isEmpty ? 'Local User' : userTitle,
       userThumb: nullableString(userMap['thumb']),
       playerTitle: playerTitle.isEmpty ? 'Player' : playerTitle,
@@ -293,7 +308,7 @@ class PlexActiveSession {
       playerAddress: nullableString(playerMap['address']),
       location: nullableString(sessionMap['location'])?.toLowerCase() ??
           (flexibleBool(playerMap['local']) ? 'lan' : 'wan'),
-      bandwidthKbps: flexibleIntOrZero(sessionMap['bandwidth']),
+      bandwidthKbps: math.max(0, flexibleIntOrZero(sessionMap['bandwidth'])),
       container: nullableString(transcodeMap?['container']) ?? nullableString(mediaMap?['container']),
       resolution: formattedRes,
       bitrateKbps: flexibleInt(mediaMap?['bitrate']),
@@ -308,8 +323,8 @@ class PlexActiveSession {
       audioDecision: audioDecision,
       subtitleDecision: subtitleDecision,
       hasTranscodeSession: transcodeMap != null,
-      transcodeSpeed: flexibleDouble(transcodeMap?['speed']),
-      transcodeProgress: flexibleDouble(transcodeMap?['progress']),
+      transcodeSpeed: (rawSpeed != null && rawSpeed.isFinite) ? rawSpeed : null,
+      transcodeProgress: (rawProgress != null && rawProgress.isFinite) ? rawProgress : null,
       transcodeThrottled: flexibleBool(transcodeMap?['throttled']),
       transcodeHwDecoding: flexibleBool(transcodeMap?['transcodeHwDecoding']),
       transcodeHwEncoding: flexibleBool(transcodeMap?['transcodeHwEncoding']),
@@ -338,10 +353,10 @@ class PlexResourceSample {
   factory PlexResourceSample.fromJson(Map<String, dynamic> json) {
     return PlexResourceSample(
       at: flexibleIntOrZero(json['at']),
-      hostCpuUtilization: (flexibleDouble(json['hostCpuUtilization']) ?? 0.0).clamp(0.0, 100.0),
-      processCpuUtilization: (flexibleDouble(json['processCpuUtilization']) ?? 0.0).clamp(0.0, 100.0),
-      hostMemoryUtilization: (flexibleDouble(json['hostMemoryUtilization']) ?? 0.0).clamp(0.0, 100.0),
-      processMemoryUtilization: (flexibleDouble(json['processMemoryUtilization']) ?? 0.0).clamp(0.0, 100.0),
+      hostCpuUtilization: _finiteClamped(json['hostCpuUtilization'], 0.0, 100.0),
+      processCpuUtilization: _finiteClamped(json['processCpuUtilization'], 0.0, 100.0),
+      hostMemoryUtilization: _finiteClamped(json['hostMemoryUtilization'], 0.0, 100.0),
+      processMemoryUtilization: _finiteClamped(json['processMemoryUtilization'], 0.0, 100.0),
     );
   }
 }
@@ -366,17 +381,19 @@ class PlexBandwidthSample {
 
   double get megabitsPerSecond {
     final secs = timespanSeconds <= 0 ? 6 : timespanSeconds;
-    return (bytes * 8.0) / (secs * 1000000.0);
+    final clampedBytes = bytes < 0 ? 0 : bytes;
+    return (clampedBytes * 8.0) / (secs * 1000000.0);
   }
 
   factory PlexBandwidthSample.fromJson(Map<String, dynamic> json) {
+    final rawTimespan = flexibleInt(json['timespan']);
     return PlexBandwidthSample(
       at: flexibleIntOrZero(json['at']),
       accountId: flexibleInt(json['accountID']),
       deviceId: flexibleInt(json['deviceID']),
-      timespanSeconds: flexibleInt(json['timespan']) ?? 6,
+      timespanSeconds: (rawTimespan == null || rawTimespan <= 0) ? 6 : rawTimespan,
       lan: flexibleBool(json['lan']),
-      bytes: flexibleIntOrZero(json['bytes']),
+      bytes: math.max(0, flexibleIntOrZero(json['bytes'])),
     );
   }
 }
@@ -413,7 +430,7 @@ class PlexButlerTask {
   }
 }
 
-/// Single enum choice parsed from a Plex `/:/prefs` `enumValues` string (`"0:Never|1:Daily"`).
+/// Single enum choice parsed from a Plex `/:/prefs` `enumValues` string (`"0:Never|1:Daily"` or `":Any|eth0:eth0"`).
 class PlexServerPrefOption {
   final String value;
   final String label;
@@ -447,9 +464,31 @@ class PlexServerPref {
     this.enumOptions = const [],
   });
 
+  static final RegExp _sensitiveIdPattern = RegExp(
+    r'(password|passwd|secret|token|apikey|api_key|certificatekey|privatekey)',
+    caseSensitive: false,
+  );
+
   bool get isBool => type == 'bool';
   bool get boolValue => value == 'true' || value == '1';
-  bool get isModified => value != defaultValue;
+  bool get isSensitive => _sensitiveIdPattern.hasMatch(id);
+
+  bool get isModified {
+    if (type == 'double') {
+      final a = double.tryParse(value);
+      final b = double.tryParse(defaultValue);
+      if (a != null && b != null && a.isFinite && b.isFinite) {
+        return a != b;
+      }
+    } else if (type == 'int') {
+      final a = int.tryParse(value);
+      final b = int.tryParse(defaultValue);
+      if (a != null && b != null) {
+        return a != b;
+      }
+    }
+    return value != defaultValue;
+  }
 
   PlexServerPref copyWith({String? value}) {
     return PlexServerPref(
@@ -477,16 +516,22 @@ class PlexServerPref {
   static List<PlexServerPrefOption> parseEnumValues(String? raw) {
     if (raw == null || raw.trim().isEmpty) return const [];
     final options = <PlexServerPrefOption>[];
+    final seenValues = <String>{};
     for (final entry in raw.split('|')) {
       if (entry.isEmpty) continue;
       final colon = entry.indexOf(':');
-      if (colon <= 0) {
-        options.add(PlexServerPrefOption(value: entry, label: entry));
+      final String val;
+      final String lbl;
+      if (colon < 0) {
+        val = entry;
+        lbl = entry;
       } else {
-        final val = entry.substring(0, colon);
-        final lbl = entry.substring(colon + 1);
-        options.add(PlexServerPrefOption(value: val, label: lbl.isEmpty ? val : lbl));
+        val = entry.substring(0, colon);
+        final rawLabel = entry.substring(colon + 1);
+        lbl = rawLabel.isEmpty ? (val.isEmpty ? '(default)' : val) : rawLabel;
       }
+      if (!seenValues.add(val)) continue;
+      options.add(PlexServerPrefOption(value: val, label: lbl));
     }
     return options;
   }

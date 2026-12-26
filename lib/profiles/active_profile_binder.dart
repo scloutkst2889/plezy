@@ -354,7 +354,8 @@ class ActiveProfileBinder {
         connectionsById: connectionsById,
       );
       multiServerProvider.setExpectedVisibleServerIds(expectedServerIds);
-      final localProfileHasJoinRows = profile.isLocal && joinRows.isNotEmpty;
+      final localProfileHasJoinRows =
+          profile.isLocal && joinRows.any((r) => connectionsById.containsKey(r.connectionId));
 
       // Bind the implicit Plex Home parent and borrowed/extra join rows in
       // parallel. A slow/offline Plex parent should not add its timeout budget

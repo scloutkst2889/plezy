@@ -97,12 +97,12 @@ void main() {
   test('a newer link replaces one still waiting', () async {
     service.host = _FakeHost(activeProfileId: 'parents');
     service.receive('plezy://play?server=s1&id=1');
-    service.receive('plezy://live?channel=4.1');
+    service.receive('plezy://play?server=s1&id=2');
 
     final session = _Session('parents');
     service.attach(session.session);
     await pumpEventQueue();
-    expect(session.launched, ['plezy://live?channel=4.1']);
+    expect(session.launched, ['plezy://play?server=s1&id=2']);
   });
 
   test('a link naming another profile switches first, then plays in that profile', () async {

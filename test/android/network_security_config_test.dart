@@ -13,7 +13,6 @@ const _expectedDomains = <String>{
   'anilist.co',
   'simkl.com',
   'simkl.in',
-  'jsdelivr.net',
   'github.com',
   'githubusercontent.com',
   'image.tmdb.org',
@@ -25,7 +24,6 @@ const _redirectTargetDomains = <String>{'githubusercontent.com'};
 const _fixedEndpointSourcePaths = <String>[
   'lib/services/plex_auth_service.dart',
   'lib/services/plex_discover_client.dart',
-  'lib/services/plex_client/parts/live_tv.dart',
   'lib/services/trackers/trakt/trakt_constants.dart',
   'lib/services/trackers/mal/mal_constants.dart',
   'lib/services/trackers/anilist/anilist_constants.dart',
@@ -33,8 +31,6 @@ const _fixedEndpointSourcePaths = <String>[
   'lib/services/trackers/oauth_proxy_client.dart',
   'lib/services/trackers/anime_mappings_store.dart',
   'lib/services/catalog/seerr_catalog_source.dart',
-  'lib/services/discord_rpc_service.dart',
-  'lib/services/update_service.dart',
   'lib/services/plezy_server.dart',
   'lib/main.dart',
 ];

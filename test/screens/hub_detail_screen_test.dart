@@ -42,41 +42,6 @@ void main() {
     LocaleSettings.setLocaleSync(AppLocale.en);
   });
 
-  testWidgets('Jellyfin hub advances by raw page size after screen filtering', (tester) async {
-    final items = List.generate(
-      205,
-      (index) => _item(index, libraryId: index.isEven ? '7' : '8', backend: MediaBackend.plex),
-    );
-    final harness = await _createHarness(items, backend: MediaBackend.plex);
-
-    await tester.pumpWidget(
-      harness.wrap(
-        HubDetailScreen(
-          hub: MediaHub(
-            id: 'home.continue',
-            title: 'Recent',
-            type: 'movie',
-            items: items.take(5).toList(),
-            size: items.length,
-            more: true,
-            libraryId: '7',
-            serverId: 'server_1',
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(harness.client.requestedStarts, [0, 200]);
-    expect(harness.client.fullHubRequests, 0);
-    expect(find.text(t.common.retry), findsNothing);
-
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -30000));
-    await tester.pumpAndSettle();
-    expect(find.text('Item 204'), findsOneWidget);
-    expect(find.text('Item 203'), findsNothing);
-  });
-
   testWidgets('iOS status-bar tap scrolls the hub grid to top', (tester) async {
     final items = List.generate(60, (index) => _item(index, backend: MediaBackend.plex));
     final harness = await _createHarness(items, backend: MediaBackend.plex);
@@ -112,84 +77,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(position.pixels, 0);
-  });
-
-  testWidgets('Jellyfin Recently Added fetches every page only as the user reaches the end', (tester) async {
-    final items = List.generate(450, (index) => _item(index, backend: MediaBackend.plex));
-    final harness = await _createHarness(items, backend: MediaBackend.plex);
-
-    await tester.pumpWidget(
-      harness.wrap(
-        HubDetailScreen(
-          hub: MediaHub(
-            id: 'home.recent',
-            title: 'Recently Added',
-            type: 'mixed',
-            items: items.take(20).toList(),
-            size: items.length,
-            more: true,
-            serverId: 'server_1',
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(harness.client.requestedStarts, [0]);
-    expect(harness.client.requestedSizes, [200]);
-
-    // A drag stops at the end of what is loaded; reaching it fetches the next
-    // page. How many pages one drag reaches depends on when the grid relays
-    // out, so walk to the end and assert the order instead.
-    for (var i = 0; i < 3; i++) {
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -50000));
-      await tester.pumpAndSettle();
-    }
-    expect(find.text('Item 449'), findsOneWidget);
-    expect(harness.client.requestedStarts, [0, 200, 400]);
-    expect(harness.client.requestedSizes, [200, 200, 50]);
-  });
-
-  testWidgets('Jellyfin Recently Added does not fetch past a page that has not been laid out yet', (tester) async {
-    final items = List.generate(450, (index) => _item(index, backend: MediaBackend.plex));
-    final harness = await _createHarness(items, backend: MediaBackend.plex);
-
-    await tester.pumpWidget(
-      harness.wrap(
-        HubDetailScreen(
-          hub: MediaHub(
-            id: 'home.recent',
-            title: 'Recently Added',
-            type: 'mixed',
-            items: items.take(20).toList(),
-            size: items.length,
-            more: true,
-            serverId: 'server_1',
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(harness.client.requestedStarts, [0]);
-
-    final gate = harness.client.pageGate = Completer<void>();
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -50000));
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
-    expect(harness.client.requestedStarts, [0, 200]);
-
-    // The page lands and the user scrolls back a little before the next frame
-    // lays the new items out. Items 200-399 now sit below the viewport.
-    harness.client.pageGate = null;
-    gate.complete();
-    await tester.idle();
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, 100));
-    await tester.pumpAndSettle();
-    expect(harness.client.requestedStarts, [0, 200]);
-
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -50000));
-    await tester.pumpAndSettle();
-    expect(harness.client.requestedStarts, [0, 200, 400]);
   });
 
   testWidgets('Plex hub replaces its preview with the full-hub response', (tester) async {

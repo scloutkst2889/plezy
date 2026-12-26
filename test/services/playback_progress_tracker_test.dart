@@ -785,49 +785,6 @@ void main() {
       expect(client.playbackStreamSelections.single.subtitleStreamIndex, 3);
     });
 
-    test('Jellyfin progress reports selected source audio when player exposes a single output track', () async {
-      final client = _FakePlexClient();
-      const outputAudio = AudioTrack(id: 'audio_0', language: 'jpn');
-      const subtitlesOff = SubtitleTrack(id: 'no');
-      final player = _FakePlayer(
-        position: const Duration(seconds: 5),
-        duration: const Duration(seconds: 100),
-        tracks: const Tracks(
-          audio: [outputAudio],
-          subtitle: [SubtitleTrack(id: 'text_0', language: 'eng')],
-        ),
-        track: const TrackSelection(audio: outputAudio, subtitle: subtitlesOff),
-      );
-      final mediaInfo = MediaSourceInfo(
-        videoUrl: '',
-        audioTracks: [
-          MediaAudioTrack(id: 1, languageCode: 'eng', selected: false),
-          MediaAudioTrack(id: 4, languageCode: 'jpn', selected: true, external: true),
-        ],
-        subtitleTracks: [MediaSubtitleTrack(id: 3, languageCode: 'eng', selected: false, forced: false)],
-        chapters: const [],
-        mediaSourceId: 'source-1',
-      );
-      final tracker = PlaybackProgressTracker(
-        client: client,
-        metadata: testMediaItem(id: '42', backend: MediaBackend.plex, kind: MediaKind.movie, serverId: 'srv'),
-        player: player,
-        isOffline: false,
-        mediaInfo: mediaInfo,
-      );
-      addTearDown(tracker.dispose);
-
-      await tracker.sendProgress('playing');
-      await Future<void>.delayed(Duration.zero);
-      await tracker.sendProgress('playing');
-      await Future<void>.delayed(Duration.zero);
-
-      final progressSelection = client.playbackStreamSelections[1];
-      expect(progressSelection.mediaSourceId, 'source-1');
-      expect(progressSelection.audioStreamIndex, 4);
-      expect(progressSelection.subtitleStreamIndex, -1);
-    });
-
     test('an off that fell out of a declined carry is not persisted as -1 (#1785)', () async {
       final client = _FakePlexClient();
       const selectedAudio = AudioTrack(id: 'audio_1', language: 'jpn');
@@ -2322,34 +2279,6 @@ void main() {
       expect(promotions, hasLength(1));
       // The #1287 contract is unchanged: still no explicit mark.
       expect(client.markWatchedCalls, isEmpty);
-    });
-
-    test('a MediaBrowser stop for a session that never opened does not promote', () async {
-      // Jellyfin drops a stop for a session it never opened, so the watch it
-      // would have recorded never happened and the patch is still owed.
-      final promotions = listenForPromotions();
-      final watched = listenForWatchedEvents();
-      final client = _StopMarksWatchedClient();
-      final player = _FakePlayer(position: const Duration(seconds: 95), duration: const Duration(seconds: 100));
-      final tracker = PlaybackProgressTracker(
-        client: client,
-        metadata: testMediaItem(
-          id: '42',
-          backend: MediaBackend.plex,
-          kind: MediaKind.movie,
-          serverId: ServerId('srv'),
-        ),
-        player: player,
-        isOffline: false,
-      );
-      addTearDown(tracker.dispose);
-
-      await tracker.sendProgress('stopped');
-      await Future<void>.delayed(Duration.zero);
-
-      // The crossing latched locally, so there is a patch to leave owed.
-      expect(watched, hasLength(1));
-      expect(promotions, isEmpty);
     });
 
     test('a MediaBrowser stop into an opened session promotes', () async {

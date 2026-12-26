@@ -377,7 +377,10 @@ class _ConnectionsListState extends State<_ConnectionsList> {
                 // so the only removal is signing out of the whole account;
                 // it isn't shown for locals.
                 final parentConn = profile.isPlexHome ? byId[profile.parentConnectionId] : null;
-                final visiblePcs = visibleProfileConnections(profile, pcs);
+                final visiblePcs = visibleProfileConnections(
+                  profile,
+                  pcs,
+                ).where((pc) => byId.containsKey(pc.connectionId)).toList();
                 if (visiblePcs.isEmpty && parentConn == null) {
                   return Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),

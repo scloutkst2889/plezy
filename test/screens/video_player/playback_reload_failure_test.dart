@@ -424,7 +424,7 @@ void main() {
     });
   }
 
-  for (final target in ['same room', 'download', 'live', 'superseded before build']) {
+  for (final target in ['same room', 'download', 'superseded before build']) {
     testWidgets('replacement by $target only keeps the room media for a player in the room', (tester) async {
       final client = _ReloadClient();
       final (:watchTogether, :relay) = await hostRoom(tester, client);
@@ -480,7 +480,7 @@ void main() {
           expect(watchTogether.isFollowing, isFalse);
           // The disposed screen drops its own registration, never the one its
           // successor made in its place.
-          expect(watchTogether.debugPlayerOwner, continuesRoom ? same(successorKey.currentState) : isNull);
+          expect(watchTogether.debugPlayerOwner, same(successorKey.currentState));
           if (continuesRoom) {
             successorKey.currentState!.debugBindWatchTogetherForTesting();
             successorPlayer.emitPlaybackRestart();

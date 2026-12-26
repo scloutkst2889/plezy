@@ -703,6 +703,10 @@ class AppDatabase extends _$AppDatabase {
   Future<void> deleteMusicSessionForProfile(String profileId) async {
     await (delete(musicSessions)..where((t) => t.profileId.equals(profileId))).go();
   }
+
+  Future<void> clearAllMusicSessions() async {
+    await delete(musicSessions).go();
+  }
 }
 
 Future<File> _resolveProductionDatabaseFile() async {

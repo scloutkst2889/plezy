@@ -48,7 +48,7 @@ class AccountPreferencesRepository {
   // overlap a write that has already reached the server.
   final Map<AccountRef, Future<void>> _writeTails = {};
   final Set<AccountRef> _unreachable = {};
-  final StreamController<AccountRef> _changes = StreamController<AccountRef>.broadcast();
+  final StreamController<AccountRef> _changes = StreamController<AccountRef>.broadcast(sync: true);
   bool _disposed = false;
 
   /// Emits the account whose cached values just changed (load, write, or
