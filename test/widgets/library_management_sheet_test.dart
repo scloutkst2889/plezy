@@ -303,45 +303,6 @@ void main() {
     expect(launcher.libraries.libraries.map((l) => l.id), ['b', 'a', 'c']);
   });
 
-  testWidgets('library admin actions are offered only on servers the user administers', (tester) async {
-    final adminClient = testJellyfinClient(
-      connection: testJellyfinConnection(machineId: 'admin-srv', isAdministrator: true),
-    );
-    final userClient = testJellyfinClient(connection: testJellyfinConnection(machineId: 'user-srv'));
-    final manager = MultiServerManager()
-      ..debugRegisterJellyfinClientForTesting(adminClient)
-      ..debugRegisterJellyfinClientForTesting(userClient);
-    final provider = testMultiServerProvider(manager);
-    addTearDown(() {
-      provider.dispose();
-      manager.dispose();
-    });
-
-    MediaLibrary library(String serverId, String title) => MediaLibrary(
-      id: '$serverId-movies',
-      backend: MediaBackend.jellyfin,
-      title: title,
-      kind: MediaKind.movie,
-      serverId: serverId,
-    );
-
-    await _pumpLibraryManagementLauncher(
-      tester,
-      libraries: [library('admin-srv', 'Admin Movies'), library('user-srv', 'User Movies')],
-      multiServerProvider: provider,
-      canAdministerLibrary: null,
-    );
-    await tester.tap(find.text('Open library management'));
-    await tester.pumpAndSettle();
-
-    Finder optionsIn(String title) => find.descendant(
-      of: find.ancestor(of: find.text(title), matching: find.byType(ListTile)),
-      matching: find.byTooltip(t.libraries.libraryOptions),
-    );
-    expect(optionsIn('Admin Movies'), findsOneWidget);
-    expect(optionsIn('User Movies'), findsNothing);
-  });
-
   for (final action in ['scan', 'empty_trash']) {
     testWidgets('$action refuses an absent library owner while another Plex server is online', (tester) async {
       final harness = _LibraryActionHarness(includeOwner: false);
@@ -375,40 +336,6 @@ void main() {
       expect(find.text(successMessage), findsOneWidget);
     });
   }
-
-  testWidgets('Jellyfin scan keeps metadata while refresh replaces it (issue #2702)', (tester) async {
-    final requests = <http.Request>[];
-    final client = testJellyfinClient(
-      connection: testJellyfinConnection(machineId: 'jf-srv', isAdministrator: true),
-      handler: (request) async {
-        requests.add(request);
-        return http.Response('', 204);
-      },
-    );
-    final manager = MultiServerManager()..debugRegisterJellyfinClientForTesting(client);
-    final provider = testMultiServerProvider(manager);
-    addTearDown(() {
-      provider.dispose();
-      manager.dispose();
-    });
-    const library = MediaLibrary(
-      id: 'jf-movies',
-      backend: MediaBackend.jellyfin,
-      title: 'Movies',
-      kind: MediaKind.movie,
-      serverId: 'jf-srv',
-    );
-
-    await _pumpLibraryManagementLauncher(tester, library: library, multiServerProvider: provider);
-    await _confirmLibraryAction(tester, t.libraries.scanLibraryFiles);
-    expect(find.text(t.messages.libraryScanStarted(title: library.title)), findsOneWidget);
-    await _confirmLibraryAction(tester, t.libraries.refreshMetadata);
-
-    final refreshes = requests.where((r) => r.method == 'POST' && r.url.path == '/Items/jf-movies/Refresh').toList();
-    expect(refreshes.map((r) => r.url.queryParameters['metadataRefreshMode']), ['Default', 'FullRefresh']);
-    expect(refreshes.first.url.queryParameters['Recursive'], 'true');
-    expect(refreshes.first.url.queryParameters['replaceAllMetadata'], 'false');
-  });
 }
 
 class _LibraryActionHarness {

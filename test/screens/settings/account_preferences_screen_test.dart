@@ -23,7 +23,7 @@ import 'package:provider/provider.dart';
 /// optimistic write, which is the only place in settings where the UI shows a
 /// value the server has not accepted yet.
 void main() {
-  const jellyfinRef = AccountRef.mediaBrowser(backend: MediaBackend.jellyfin, connectionId: 'machine-1/user-1');
+  const jellyfinRef = AccountRef.mediaBrowser(backend: MediaBackend.plex, connectionId: 'machine-1/user-1');
   const plexRef = AccountRef.plex(accountConnectionId: 'plex.account-1', homeUserUuid: 'home-1');
 
   const jellyfinTarget = AccountPreferenceTarget(

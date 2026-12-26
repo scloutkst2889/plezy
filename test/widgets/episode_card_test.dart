@@ -10,10 +10,6 @@ import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_part.dart';
 import 'package:plezy/media/media_stream.dart';
 import 'package:plezy/media/media_version.dart';
-import 'package:plezy/providers/download_provider.dart';
-import 'package:plezy/services/download_manager_service.dart';
-import 'package:plezy/services/download_storage_service.dart';
-import 'package:plezy/services/jellyfin_api_cache.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/theme/mono_theme.dart';
@@ -21,7 +17,6 @@ import 'package:plezy/utils/platform_detector.dart';
 import 'package:plezy/widgets/collapsible_text.dart';
 import 'package:plezy/widgets/episode_card.dart';
 import 'package:plezy/widgets/media_progress_bar.dart';
-import 'package:provider/provider.dart';
 
 import '../test_helpers/media_items.dart';
 import '../test_helpers/prefs.dart';
@@ -47,7 +42,7 @@ void main() {
         'The expedition follows a careful team through an unfamiliar landscape while each discovery changes their plans.';
     final episode = testMediaItem(
       id: 'semantic_episode',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'A Difficult Crossing',
       index: 3,
@@ -132,32 +127,18 @@ void main() {
 Future<void> _pumpEpisodeCard(WidgetTester tester, MediaItem episode) async {
   final db = AppDatabase.forTesting(NativeDatabase.memory());
   PlexApiCache.initialize(db);
-  JellyfinApiCache.initialize(db);
-  final downloadManager = DownloadManagerService(
-    database: db,
-    storageService: DownloadStorageService.instance,
-    clientResolver: (serverId, {clientScopeId}) => null,
-  );
-  downloadManager.recoveryFuture = Future<void>.value();
-  final downloadProvider = DownloadProvider.forTesting(downloadManager: downloadManager, database: db);
-  await downloadProvider.ensureInitialized();
   addTearDown(() async {
-    downloadProvider.dispose();
-    downloadManager.dispose();
     await db.close();
   });
 
   await tester.pumpWidget(
     TranslationProvider(
-      child: ChangeNotifierProvider<DownloadProvider>.value(
-        value: downloadProvider,
-        child: MaterialApp(
-          theme: monoTheme(MonoPalette.dark),
-          home: Scaffold(
-            body: SizedBox(
-              width: 360,
-              child: EpisodeCard(episode: episode, isOffline: true, onTap: () {}),
-            ),
+      child: MaterialApp(
+        theme: monoTheme(MonoPalette.dark),
+        home: Scaffold(
+          body: SizedBox(
+            width: 360,
+            child: EpisodeCard(episode: episode, isOffline: true, onTap: () {}),
           ),
         ),
       ),

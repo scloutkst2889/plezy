@@ -23,19 +23,13 @@ import 'package:plezy/media/media_source_info.dart';
 import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/server_capabilities.dart';
 import 'package:plezy/mixins/deletion_aware.dart';
-import 'package:plezy/providers/download_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/watch_state_store.dart';
 import 'package:plezy/screens/media_detail_screen.dart';
-import 'package:plezy/models/download_models.dart';
 import 'package:plezy/navigation/profile_navigation_scope.dart';
 import 'package:plezy/services/plex_mappers.dart';
 
-import '../test_helpers/download_fixtures.dart';
 import '../test_helpers/paged_fakes.dart';
-import 'package:plezy/services/download_manager_service.dart';
-import 'package:plezy/services/download_storage_service.dart';
-import 'package:plezy/services/jellyfin_api_cache.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/offline_watch_sync_service.dart';
 import 'package:plezy/services/plex_api_cache.dart';
@@ -88,7 +82,7 @@ void main() {
     const title = 'The Surprisingly Long Movie Title That Needs Two Whole Lines';
     final movie = testMediaItem(
       id: 'movie_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.movie,
       title: title,
       summary: 'A compact viewport should make the fallback title shrink before it can overlap the detail text.',
@@ -122,7 +116,7 @@ void main() {
 
     final movie = testMediaItem(
       id: 'semantic_movie',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.movie,
       title: 'Semantic Movie',
       summary: 'One concise detail announcement.',
@@ -236,7 +230,7 @@ void main() {
 
     final movie = testMediaItem(
       id: 'movie_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.movie,
       title: 'Idle Reveal Movie',
       summary: 'The detail foreground should appear without needing a D-pad frame.',
@@ -441,7 +435,7 @@ void main() {
 
     final show = testMediaItem(
       id: 'show_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.show,
       title: 'The Show',
       serverId: 'server_1',
@@ -449,7 +443,7 @@ void main() {
     );
     final specials = testMediaItem(
       id: 'season_0',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Specials',
       index: 0,
@@ -459,7 +453,7 @@ void main() {
     );
     final season1 = testMediaItem(
       id: 'season_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season 1',
       index: 1,
@@ -469,7 +463,7 @@ void main() {
     );
     final specialEpisode = testMediaItem(
       id: 'episode_special_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Special 1',
       index: 1,
@@ -481,7 +475,7 @@ void main() {
     );
     final episode1 = testMediaItem(
       id: 'episode_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Episode 1',
       index: 1,
@@ -533,7 +527,7 @@ void main() {
 
     final show = testMediaItem(
       id: 'show_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.show,
       title: 'The Show',
       serverId: 'server_1',
@@ -541,7 +535,7 @@ void main() {
     );
     final season1 = testMediaItem(
       id: 'season_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season 1',
       index: 1,
@@ -551,7 +545,7 @@ void main() {
     );
     final season2 = testMediaItem(
       id: 'season_2',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season 2',
       index: 2,
@@ -561,7 +555,7 @@ void main() {
     );
     final episode1 = testMediaItem(
       id: 'episode_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Episode 1',
       index: 1,
@@ -573,7 +567,7 @@ void main() {
     );
     final episode2 = testMediaItem(
       id: 'episode_2',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Episode 2',
       index: 1,
@@ -641,7 +635,7 @@ void main() {
 
     final show = testMediaItem(
       id: 'show_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.show,
       title: 'The Show',
       serverId: 'server_1',
@@ -649,7 +643,7 @@ void main() {
     );
     final season1 = testMediaItem(
       id: 'season_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season 1',
       index: 1,
@@ -659,7 +653,7 @@ void main() {
     );
     final episode1 = testMediaItem(
       id: 'episode_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Episode 1',
       index: 1,
@@ -728,7 +722,7 @@ void main() {
     const summary = 'Light theme detail text should stay readable.';
     final movie = testMediaItem(
       id: 'movie_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.movie,
       title: 'Readable Movie',
       summary: summary,
@@ -757,7 +751,7 @@ void main() {
 
     final show = testMediaItem(
       id: 'show_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.show,
       title: 'The Show',
       serverId: 'server_1',
@@ -765,7 +759,7 @@ void main() {
     );
     final season1 = testMediaItem(
       id: 'season_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season 1',
       index: 1,
@@ -775,7 +769,7 @@ void main() {
     );
     final season2 = testMediaItem(
       id: 'season_2',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season 2',
       index: 2,
@@ -785,7 +779,7 @@ void main() {
     );
     final episode1 = testMediaItem(
       id: 'episode_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Episode 1',
       index: 1,
@@ -797,7 +791,7 @@ void main() {
     );
     final episode2 = testMediaItem(
       id: 'episode_2',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Episode 2',
       index: 1,
@@ -851,7 +845,7 @@ void main() {
 
     final show = testMediaItem(
       id: 'show_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.show,
       title: 'The Show',
       serverId: 'server_1',
@@ -859,7 +853,7 @@ void main() {
     );
     final season1 = testMediaItem(
       id: 'season_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season 1',
       index: 1,
@@ -869,7 +863,7 @@ void main() {
     );
     final season2 = testMediaItem(
       id: 'season_2',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season 2',
       index: 2,
@@ -879,7 +873,7 @@ void main() {
     );
     final episode1 = testMediaItem(
       id: 'episode_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Episode 1',
       index: 1,
@@ -891,7 +885,7 @@ void main() {
     );
     final episode2 = testMediaItem(
       id: 'episode_2',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Episode 2',
       index: 1,
@@ -941,7 +935,7 @@ void main() {
 
     final show = testMediaItem(
       id: 'show_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.show,
       title: 'The Show',
       serverId: 'server_1',
@@ -949,7 +943,7 @@ void main() {
     );
     final season1 = testMediaItem(
       id: 'season_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season 1',
       index: 1,
@@ -959,7 +953,7 @@ void main() {
     );
     final season2 = testMediaItem(
       id: 'season_2',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season 2',
       index: 2,
@@ -969,7 +963,7 @@ void main() {
     );
     final episode1 = testMediaItem(
       id: 'episode_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Episode 1',
       index: 1,
@@ -981,7 +975,7 @@ void main() {
     );
     final episode2 = testMediaItem(
       id: 'episode_2',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Episode 2',
       index: 1,
@@ -1046,7 +1040,7 @@ void main() {
 
     final show = testMediaItem(
       id: 'show_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.show,
       title: 'The Show',
       summary: 'The show summary.',
@@ -1056,7 +1050,7 @@ void main() {
     );
     final season = testMediaItem(
       id: 'season_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season 1',
       index: 1,
@@ -1066,7 +1060,7 @@ void main() {
     );
     final episode = testMediaItem(
       id: 'episode_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'The One Where the Title Matters',
       summary: 'The episode summary.',
@@ -1081,7 +1075,7 @@ void main() {
     );
     final episode2 = testMediaItem(
       id: 'episode_2',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'The One After',
       index: 2,
@@ -1411,9 +1405,8 @@ void main() {
   group('saved-source detail prediction', () {
     Future<GlobalKey<NavigatorState>> pumpDetail(
       WidgetTester tester,
-      _FakeMediaServerClient client, {
-      DownloadProvider? downloads,
-    }) async {
+      _FakeMediaServerClient client,
+    ) async {
       await SettingsService.getInstance();
       tester.view.physicalSize = const Size(1920, 1080);
       tester.view.devicePixelRatio = 1;
@@ -1427,7 +1420,6 @@ void main() {
           child: MultiProvider(
             providers: [
               ChangeNotifierProvider<MultiServerProvider>.value(value: provider),
-              if (downloads != null) ChangeNotifierProvider<DownloadProvider>.value(value: downloads),
             ],
             child: MaterialApp(
               navigatorKey: navigator,
@@ -1437,7 +1429,7 @@ void main() {
                 navigatorKey: navigator,
                 routeObserver: observer,
                 mainScaffoldMessengerKey: GlobalKey<ScaffoldMessengerState>(),
-                child: MediaDetailScreen(metadata: client.show, isOffline: downloads != null),
+                child: MediaDetailScreen(metadata: client.show),
               ),
             ),
           ),
@@ -1593,54 +1585,6 @@ void main() {
       expect(status(tester), contains('Japanese'));
       expect(status(tester), isNot(contains('English')));
     });
-
-    testWidgets('offline picture labels use the completed nonzero download without probing server tracks', (
-      tester,
-    ) async {
-      final raw = _previewItem('offline-movie');
-      final movie = PlexMappers.mediaItemFromCacheJson(raw, serverId: ServerId('server_1'));
-      final client = _FakeMediaServerClient(show: movie, childrenByParent: {}, rawItems: {'offline-movie': raw});
-      await saveMediaVersionPreferenceFor(movie, index: 0, versions: movie.mediaVersions!);
-      final database = AppDatabase.forTesting(NativeDatabase.memory());
-      PlexApiCache.initialize(database);
-      JellyfinApiCache.initialize(database);
-      await tester.runAsync(
-        () => database.insertDownload(
-          serverId: ServerId('server_1'),
-          ratingKey: movie.id,
-          globalKey: movie.globalKey,
-          type: 'movie',
-          status: DownloadStatus.completed.index,
-          mediaIndex: 1,
-          mediaSourceId: movie.mediaVersions![1].id,
-        ),
-      );
-      final manager = DownloadManagerService(
-        database: database,
-        storageService: DownloadStorageService.instance,
-        clientResolver: (serverId, {clientScopeId}) => null,
-      )..recoveryFuture = Future<void>.value();
-      final downloads = DownloadProvider.forTesting(downloadManager: manager, database: database);
-      await tester.runAsync(downloads.ensureInitialized);
-      downloads.debugSeedState(
-        ownedDownloadKeys: {movie.globalKey},
-        metadata: {movie.globalKey: movie},
-        downloads: {movie.globalKey: DownloadProgress(globalKey: movie.globalKey, status: DownloadStatus.completed)},
-      );
-      addTearDown(() async {
-        downloads.dispose();
-        manager.dispose();
-        await database.close();
-      });
-      await pumpDetail(tester, client, downloads: downloads);
-      expect(status(tester), contains('4K'));
-      expect(status(tester), isNot(contains('1080p')));
-      expect(status(tester), isNot(contains('Japanese')));
-      expect(status(tester), isNot(contains('Off')));
-      expect(client.itemReads, 0);
-      expect(client.sourceReads, 0);
-      expect(client.earlyPaints, isEmpty);
-    });
   });
 
   testWidgets('TV detail episode activation bypasses the open-details preference', (tester) async {
@@ -1653,7 +1597,7 @@ void main() {
 
     final show = testMediaItem(
       id: 'show_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.show,
       title: 'The Show',
       serverId: 'server_1',
@@ -1661,7 +1605,7 @@ void main() {
     );
     final season = testMediaItem(
       id: 'season_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season 1',
       index: 1,
@@ -1671,7 +1615,7 @@ void main() {
     );
     final episode = testMediaItem(
       id: 'episode_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Episode 1',
       index: 1,
@@ -1690,20 +1634,10 @@ void main() {
     );
     final database = AppDatabase.forTesting(NativeDatabase.memory());
     PlexApiCache.initialize(database);
-    JellyfinApiCache.initialize(database);
     final manager = MultiServerManager()..debugRegisterClientForTesting(client);
     final multiServerProvider = testMultiServerProvider(manager);
     final offlineWatch = OfflineWatchSyncService(database: database, serverManager: manager);
-    final downloadManager = DownloadManagerService(
-      database: database,
-      storageService: DownloadStorageService.instance,
-      clientResolver: (serverId, {clientScopeId}) => null,
-    )..recoveryFuture = Future<void>.value();
-    final downloadProvider = DownloadProvider.forTesting(downloadManager: downloadManager, database: database);
-    await downloadProvider.ensureInitialized();
     addTearDown(() async {
-      downloadProvider.dispose();
-      downloadManager.dispose();
       offlineWatch.dispose();
       multiServerProvider.dispose();
       manager.dispose();
@@ -1717,7 +1651,6 @@ void main() {
         child: MultiProvider(
           providers: [
             ChangeNotifierProvider<MultiServerProvider>.value(value: multiServerProvider),
-            ChangeNotifierProvider<DownloadProvider>.value(value: downloadProvider),
             ChangeNotifierProvider<OfflineWatchSyncService>.value(value: offlineWatch),
           ],
           child: MaterialApp(
@@ -1751,7 +1684,7 @@ void main() {
   group('phone layout', () {
     MediaItem buildShow({String? summary}) => testMediaItem(
       id: 'show_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.show,
       title: 'The Show',
       summary: summary,
@@ -1763,7 +1696,7 @@ void main() {
 
     MediaItem buildSeason(MediaItem show, int index) => testMediaItem(
       id: 'season_$index',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season $index',
       index: index,
@@ -1776,7 +1709,7 @@ void main() {
 
     MediaItem buildEpisode(MediaItem show, MediaItem season, int index) => testMediaItem(
       id: '${season.id}_episode_$index',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Episode S${season.index}E$index',
       index: index,
@@ -1807,15 +1740,6 @@ void main() {
 
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       PlexApiCache.initialize(db);
-      JellyfinApiCache.initialize(db);
-      final downloadManager = DownloadManagerService(
-        database: db,
-        storageService: DownloadStorageService.instance,
-        clientResolver: (serverId, {clientScopeId}) => null,
-      );
-      downloadManager.recoveryFuture = Future<void>.value();
-      final downloadProvider = DownloadProvider.forTesting(downloadManager: downloadManager, database: db);
-      await downloadProvider.ensureInitialized();
 
       // testMultiServer disposes the manager as well as its provider;
       // MultiServerProvider does not own the manager, and manager.dispose() is
@@ -1828,8 +1752,6 @@ void main() {
       addTearDown(() async {
         watchStateOverlay.dispose();
         offlineWatch.dispose();
-        downloadProvider.dispose();
-        downloadManager.dispose();
         await db.close();
       });
 
@@ -1838,7 +1760,6 @@ void main() {
           child: MultiProvider(
             providers: [
               ChangeNotifierProvider<MultiServerProvider>.value(value: multiServerProvider),
-              ChangeNotifierProvider<DownloadProvider>.value(value: downloadProvider),
               ChangeNotifierProvider<WatchStateStore>.value(value: watchStateOverlay),
               ChangeNotifierProvider<OfflineWatchSyncService>.value(value: offlineWatch),
             ],
@@ -1919,7 +1840,7 @@ void main() {
       final season1 = buildSeason(show, 1);
       MediaItem episode(int number, {required int viewCount}) => testMediaItem(
         id: 'episode_$number',
-        backend: MediaBackend.jellyfin,
+        backend: MediaBackend.plex,
         kind: MediaKind.episode,
         title: 'Episode $number',
         index: number,
@@ -2019,7 +1940,7 @@ void main() {
     testWidgets('deleting a first-route detail cancels plain Play while preferences resolve', (tester) async {
       final movie = testMediaItem(
         id: 'deleted_movie',
-        backend: MediaBackend.jellyfin,
+        backend: MediaBackend.plex,
         kind: MediaKind.movie,
         title: 'Deleted movie',
         serverId: 'server_1',
@@ -2117,7 +2038,7 @@ void main() {
       final versions = [MediaVersion(id: 'v1', videoResolution: '1080'), MediaVersion(id: 'v2', videoResolution: '4k')];
       final movie = testMediaItem(
         id: 'multi_version',
-        backend: MediaBackend.jellyfin,
+        backend: MediaBackend.plex,
         kind: MediaKind.movie,
         title: 'Multi Version',
         serverId: 'server_1',
@@ -2164,7 +2085,7 @@ void main() {
     testWidgets('single-version movie keeps the plain play button', (tester) async {
       final movie = testMediaItem(
         id: 'single_version',
-        backend: MediaBackend.jellyfin,
+        backend: MediaBackend.plex,
         kind: MediaKind.movie,
         title: 'Single Version',
         serverId: 'server_1',
@@ -2195,7 +2116,7 @@ void main() {
       final movie =
           testMediaItem(
             id: 'chip_movie',
-            backend: MediaBackend.jellyfin,
+            backend: MediaBackend.plex,
             kind: MediaKind.movie,
             title: 'Chip Movie',
             year: 2017,
@@ -2284,7 +2205,7 @@ void main() {
       // hero keeps its bottom-left column.
       final movie = testMediaItem(
         id: 'centered_movie',
-        backend: MediaBackend.jellyfin,
+        backend: MediaBackend.plex,
         kind: MediaKind.movie,
         title: 'Centered Movie',
         year: 2017,
@@ -2330,7 +2251,7 @@ void main() {
       const title = 'A Title Long Enough To Need The Whole Wide Hero';
       final movie = testMediaItem(
         id: 'wide_title_movie',
-        backend: MediaBackend.jellyfin,
+        backend: MediaBackend.plex,
         kind: MediaKind.movie,
         title: title,
         year: 2017,
@@ -2773,7 +2694,7 @@ void main() {
   group('deletion leaves via the detail route', () {
     final show = testMediaItem(
       id: 'show_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.show,
       title: 'The Show',
       serverId: 'server_1',
@@ -2781,7 +2702,7 @@ void main() {
     );
     final season = testMediaItem(
       id: 'season_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       title: 'Season 1',
       index: 1,
@@ -2792,7 +2713,7 @@ void main() {
     );
     final episode = testMediaItem(
       id: 'episode_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.episode,
       title: 'Only Episode',
       index: 1,
@@ -2804,7 +2725,7 @@ void main() {
     );
     final movie = testMediaItem(
       id: 'movie_1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.movie,
       title: 'The Movie',
       serverId: show.serverId,
@@ -2826,7 +2747,6 @@ void main() {
       WidgetTester tester,
       Route<dynamic> Function(RouteSettings settings) initialRoute, {
       _FakeMediaServerClient? client,
-      DownloadProvider? downloads,
     }) async {
       await SettingsService.getInstance();
       tester.view.physicalSize = const Size(1280, 720);
@@ -2846,7 +2766,6 @@ void main() {
           child: MultiProvider(
             providers: [
               ChangeNotifierProvider<MultiServerProvider>.value(value: provider),
-              if (downloads != null) ChangeNotifierProvider<DownloadProvider>.value(value: downloads),
             ],
             child: MaterialApp(
               theme: monoTheme(MonoPalette.dark),
@@ -3219,51 +3138,6 @@ void main() {
       expect(find.byType(FocusableActionBar), findsOneWidget);
     });
 
-    testWidgets('offline detail ignores server removals but accepts a matching download ancestor deletion', (
-      tester,
-    ) async {
-      final database = AppDatabase.forTesting(NativeDatabase.memory());
-      PlexApiCache.initialize(database);
-      JellyfinApiCache.initialize(database);
-      final manager = DownloadManagerService(
-        database: database,
-        storageService: DownloadStorageService.instance,
-        clientResolver: (serverId, {clientScopeId}) => null,
-      )..recoveryFuture = Future<void>.value();
-      final downloads = DownloadProvider.forTesting(downloadManager: manager, database: database);
-      await tester.runAsync(downloads.ensureInitialized);
-      downloads.debugSeedState(
-        ownedDownloadKeys: {episode.globalKey},
-        metadata: {episode.globalKey: episode},
-        downloads: {
-          episode.globalKey: DownloadProgress(globalKey: episode.globalKey, status: DownloadStatus.completed),
-        },
-      );
-      addTearDown(() async {
-        downloads.dispose();
-        manager.dispose();
-        await database.close();
-      });
-      await pumpProfileNavigator(
-        tester,
-        (_) => mediaDetailRoute(metadata: episode, isOffline: true),
-        downloads: downloads,
-      );
-
-      deleteExact(episode.id);
-      LibraryContentNotifier().notifyChanged(
-        LibraryChangeEvent(serverId: ServerId('server_1'), removedItemIds: {episode.id, season.id, show.id}),
-      );
-      deleteExact(show.id, serverId: 'other_server', downloadOnly: true);
-      await settleDetail(tester);
-      expect(find.text(t.messages.mediaUnavailable), findsNothing);
-      expect(find.byType(FocusableActionBar), findsOneWidget);
-
-      deleteExact(show.id, downloadOnly: true);
-      await settleDetail(tester);
-      expectUnavailable();
-    });
-
     testWidgets('removes a covered detail and keeps the route on top', (tester) async {
       final profileKey = await pumpProfileNavigator(tester, homeRoute);
       var pushSettled = false;
@@ -3428,10 +3302,10 @@ class _FakeMediaServerClient implements MediaServerClient {
   String? get serverName => 'Server';
 
   @override
-  MediaBackend get backend => MediaBackend.jellyfin;
+  MediaBackend get backend => MediaBackend.plex;
 
   @override
-  ServerCapabilities get capabilities => ServerCapabilities.jellyfin;
+  ServerCapabilities get capabilities => ServerCapabilities.plex;
 
   @override
   Future<({MediaItem? item, MediaItem? onDeckEpisode})> fetchItemWithOnDeck(

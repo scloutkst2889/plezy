@@ -19,14 +19,10 @@ import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/server_capabilities.dart';
 import 'package:plezy/models/plex/play_queue_response.dart';
 import 'package:plezy/profiles/active_profile_provider.dart';
-import 'package:plezy/providers/download_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/screens/playlist/playlist_detail_screen.dart';
 import 'package:plezy/screens/playlist/playlist_item_card.dart';
-import 'package:plezy/services/download_manager_service.dart';
-import 'package:plezy/services/download_storage_service.dart';
-import 'package:plezy/services/jellyfin_api_cache.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/playlist_items_loader.dart';
 import 'package:plezy/services/plex_api_cache.dart';
@@ -432,39 +428,6 @@ void main() {
     expect(find.byType(MediaCard), findsOneWidget);
     expect(reloads, 0);
   });
-  testWidgets('Jellyfin playlist Play shows cancellable loading and commits no queue on cancel', (tester) async {
-    final items = [
-      testMediaItem(
-        id: 'jf-movie',
-        backend: MediaBackend.jellyfin,
-        kind: MediaKind.movie,
-        title: 'Jellyfin Movie',
-        serverId: 'server_1',
-      ),
-    ];
-    final harness = await _createHarness(items, backend: MediaBackend.jellyfin);
-    await tester.pumpWidget(
-      harness.wrap(const SizedBox(width: 1280, height: 720, child: PlaylistDetailScreen(playlist: _jellyfinPlaylist))),
-    );
-    await tester.pumpAndSettle();
-    harness.client.blockRequests = true;
-
-    await tester.tap(find.byTooltip(t.common.play).first);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-
-    expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.text(t.common.cancel), findsOneWidget);
-    expect(harness.client.activeAbort, isNotNull);
-    await tester.tap(find.text(t.common.cancel));
-    await tester.pumpAndSettle();
-
-    expect(harness.client.activeAbort!.isAborted, isTrue);
-    expect(harness.playbackState.isQueueActive, isFalse);
-    expect(find.byType(PlaylistDetailScreen), findsOneWidget);
-    expect(find.byType(SnackBar), findsNothing);
-  });
-
   testWidgets('activating a smart playlist card plays the playlist from that entry (#2634)', (tester) async {
     final items = _mediaItems(3);
     final client = _PlexQueuePlaylistClient(items);
@@ -800,15 +763,6 @@ const _playlist = MediaPlaylist(
   serverName: 'Server',
 );
 
-const _jellyfinPlaylist = MediaPlaylist(
-  id: 'playlist_jf',
-  backend: MediaBackend.jellyfin,
-  title: 'Jellyfin Playlist',
-  playlistType: 'video',
-  serverId: 'server_1',
-  serverName: 'Server',
-);
-
 const _audioPlaylist = MediaPlaylist(
   id: 'audio_playlist_1',
   backend: MediaBackend.plex,
@@ -863,16 +817,6 @@ Future<_PlaylistHarness> _createHarness(
 
   final db = AppDatabase.forTesting(NativeDatabase.memory());
   PlexApiCache.initialize(db);
-  JellyfinApiCache.initialize(db);
-
-  final downloadManager = DownloadManagerService(
-    database: db,
-    storageService: DownloadStorageService.instance,
-    clientResolver: (serverId, {clientScopeId}) => null,
-  );
-  downloadManager.recoveryFuture = Future<void>.value();
-  final downloadProvider = DownloadProvider.forTesting(downloadManager: downloadManager, database: db);
-  await downloadProvider.ensureInitialized();
 
   client ??= _PagedPlaylistClient(items, failOnceAt: failOnceAt, deleteResult: deleteResult, backend: backend);
   final manager = MultiServerManager()..debugRegisterClientForTesting(client);
@@ -883,8 +827,6 @@ Future<_PlaylistHarness> _createHarness(
 
   addTearDown(() async {
     await profiles.dispose();
-    downloadProvider.dispose();
-    downloadManager.dispose();
     multiServerProvider.dispose();
     playbackState.dispose();
     await db.close();
@@ -893,7 +835,6 @@ Future<_PlaylistHarness> _createHarness(
   return _PlaylistHarness(
     client: client,
     multiServerProvider: multiServerProvider,
-    downloadProvider: downloadProvider,
     playbackState: playbackState,
     activeProfile: profiles.active,
   );
@@ -902,14 +843,12 @@ Future<_PlaylistHarness> _createHarness(
 class _PlaylistHarness {
   final _PagedPlaylistClient client;
   final MultiServerProvider multiServerProvider;
-  final DownloadProvider downloadProvider;
   final PlaybackStateProvider playbackState;
   final ActiveProfileProvider activeProfile;
 
   const _PlaylistHarness({
     required this.client,
     required this.multiServerProvider,
-    required this.downloadProvider,
     required this.playbackState,
     required this.activeProfile,
   });
@@ -919,7 +858,6 @@ class _PlaylistHarness {
       child: MultiProvider(
         providers: [
           ChangeNotifierProvider<MultiServerProvider>.value(value: multiServerProvider),
-          ChangeNotifierProvider<DownloadProvider>.value(value: downloadProvider),
           ChangeNotifierProvider<PlaybackStateProvider>.value(value: playbackState),
           ChangeNotifierProvider<ActiveProfileProvider>.value(value: activeProfile),
         ],
@@ -969,8 +907,7 @@ class _PagedPlaylistClient implements MediaServerClient {
   MediaBackend get backend => _backend;
 
   @override
-  ServerCapabilities get capabilities =>
-      _backend == MediaBackend.jellyfin ? ServerCapabilities.jellyfin : ServerCapabilities.plex;
+  ServerCapabilities get capabilities => ServerCapabilities.plex;
 
   @override
   Future<LibraryPage<MediaItem>> fetchPlaylistPage(String id, {int? start, int? size, AbortController? abort}) async {

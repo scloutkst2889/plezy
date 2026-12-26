@@ -30,10 +30,10 @@ extension _VideoPlayerErrorMethods on VideoPlayerScreenState {
     final action = resolvePlaybackFailureAction(
       cause: err.cause,
       fatalHttpStatuses: _fatalHttpStatuses,
-      isLive: widget.isLive,
-      liveRetrying: _live.retrying,
-      liveFallbackLevel: _live.fallbackLevel,
-      liveRetryFailed: _live.retryFailed,
+      isLive: false,
+      liveRetrying: false,
+      liveFallbackLevel: 0,
+      liveRetryFailed: false,
     );
 
     switch (action) {
@@ -54,11 +54,9 @@ extension _VideoPlayerErrorMethods on VideoPlayerScreenState {
       // The bounded retry operation owns errors raised while applying/opening
       // its replacement stream. Do not let the same error close the route.
       case PlaybackFailureAction.ignore:
-        return;
       case PlaybackFailureAction.liveRetry:
-        _beginLiveLadderRetry();
       case PlaybackFailureAction.liveInterrupted:
-        showGlobalErrorSnackBar(t.messages.liveStreamInterrupted);
+        return;
       case PlaybackFailureAction.fatal:
         _latchFatalPlaybackError(action, cause: err.cause);
         // A failed core start carries only diagnostic text; _lastLogError is

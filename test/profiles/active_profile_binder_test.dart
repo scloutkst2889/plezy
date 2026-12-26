@@ -645,75 +645,6 @@ void main() {
     });
   });
 
-  test('binds Plex and Jellyfin join rows in parallel', () async {
-    binder.dispose();
-    multiServerProvider.dispose();
-
-    final mixedManager = _BlockingMixedMultiServerManager();
-    manager = mixedManager;
-    multiServerProvider = testMultiServerProvider(manager);
-    binder = ActiveProfileBinder(
-      activeProfile: activeProfile,
-      connections: connections,
-      profileConnections: profileConnections,
-      serverManager: manager,
-      multiServerProvider: multiServerProvider,
-      pinPrompt: (_, {String? errorMessage}) async => null,
-      shouldDeferInitialBind: (_) async => false,
-      plexAuth: PlexAuthService.forTesting(
-        http: MediaServerHttpClient(
-          client: MockClient(
-            (_) async => http.Response(jsonEncode([_serverJson()]), 200, headers: {'content-type': 'application/json'}),
-          ),
-        ),
-      ),
-    );
-
-    final profile = await createActiveLocalProfile('local-mixed');
-    final plexAccount = PlexAccountConnection(
-      id: 'plex.account',
-      accountToken: 'account-token',
-      clientIdentifier: 'client-id',
-      accountLabel: 'Owner',
-      servers: [_server(accessToken: 'account-server-token')],
-      createdAt: DateTime(2026, 1, 1),
-    );
-    final jellyfin = _jellyfinConnection();
-    await connections.upsert(plexAccount);
-    await connections.upsert(jellyfin);
-    await profileConnections.upsert(
-      ProfileConnection(
-        profileId: profile.id,
-        connectionId: plexAccount.id,
-        userToken: 'home-user-token',
-        userIdentifier: 'home-user-uuid',
-        tokenAcquiredAt: DateTime(2026, 1, 1),
-      ),
-    );
-    await profileConnections.upsert(
-      ProfileConnection(
-        profileId: profile.id,
-        connectionId: jellyfin.id,
-        userIdentifier: jellyfin.userId,
-        tokenAcquiredAt: DateTime(2026, 1, 1),
-      ),
-    );
-
-    final bind = binder.rebindActive();
-    await mixedManager.plexStarted.future;
-    await Future<void>.delayed(Duration.zero);
-
-    expect(mixedManager.jellyfinStarted.isCompleted, isTrue);
-    expect(activeProfile.isBinding, isTrue);
-
-    mixedManager.releasePlex.complete();
-    await bind;
-
-    expect(activeProfile.lastBindingSucceeded, isTrue);
-    expect(multiServerProvider.onlineServerIds, ['jf-machine']);
-    expect(multiServerProvider.expectedServerIds.toSet(), {'srv-1', 'jf-machine'});
-  });
-
   group('Plex Home token cache policy', () {
     test('cold start uses cached token instead of forcing PIN revalidation', () {
       expect(shouldUsePlexHomeTokenCache(preVerified: false, hasBoundOnce: false), isTrue);
@@ -1285,7 +1216,7 @@ void main() {
       binder.dispose();
       multiServerProvider.dispose();
 
-      final gated = _GatedJellyfinManager();
+      final gated = _GatedPlexManager();
       manager = gated;
       multiServerProvider = testMultiServerProvider(manager);
       binder = ActiveProfileBinder(
@@ -1299,10 +1230,10 @@ void main() {
       );
 
       final profile = await createActiveLocalProfile('local-queued');
-      final jellyfin = _jellyfinConnection();
-      await connections.upsert(jellyfin);
+      final plex = _plexConnection();
+      await connections.upsert(plex);
       await profileConnections.upsert(
-        ProfileConnection(profileId: profile.id, connectionId: jellyfin.id, userIdentifier: jellyfin.userId),
+        ProfileConnection(profileId: profile.id, connectionId: plex.id, userIdentifier: 'owner', userToken: 'tok'),
       );
 
       final cycle = binder.rebindActive();
@@ -1325,7 +1256,7 @@ void main() {
       binder.dispose();
       multiServerProvider.dispose();
 
-      final gated = _GatedJellyfinManager();
+      final gated = _GatedPlexManager();
       manager = gated;
       multiServerProvider = testMultiServerProvider(manager);
       binder = ActiveProfileBinder(
@@ -1343,10 +1274,10 @@ void main() {
       await profiles.upsert(profileB);
       await pumpUntil(() async => activeProfile.profiles.any((profile) => profile.id == profileB.id));
 
-      final jellyfin = _jellyfinConnection();
-      await connections.upsert(jellyfin);
+      final plex = _plexConnection();
+      await connections.upsert(plex);
       await profileConnections.upsert(
-        ProfileConnection(profileId: profileA.id, connectionId: jellyfin.id, userIdentifier: jellyfin.userId),
+        ProfileConnection(profileId: profileA.id, connectionId: plex.id, userIdentifier: 'owner', userToken: 'tok'),
       );
 
       binder.start();
@@ -1359,14 +1290,14 @@ void main() {
 
       expect(gated.calls, 2);
       expect(binder.debugLastBoundProfileId, profileA.id);
-      expect(multiServerProvider.onlineServerIds, ['jf-machine']);
+      expect(multiServerProvider.onlineServerIds, ['srv-1']);
       expect(activeProfile.lastBindingSucceeded, isTrue);
     });
     test('passive notifications do not retry a failed profile; explicit rebind does', () async {
       binder.dispose();
       multiServerProvider.dispose();
 
-      final failing = _CountingFailingJellyfinManager();
+      final failing = _FailingPlexMultiServerManager();
       manager = failing;
       multiServerProvider = testMultiServerProvider(manager);
       binder = ActiveProfileBinder(
@@ -1380,25 +1311,25 @@ void main() {
       );
 
       final profile = await createActiveLocalProfile('local-failing');
-      final jellyfin = _jellyfinConnection();
-      await connections.upsert(jellyfin);
+      final plex = _plexConnection();
+      await connections.upsert(plex);
       await profileConnections.upsert(
-        ProfileConnection(profileId: profile.id, connectionId: jellyfin.id, userIdentifier: jellyfin.userId),
+        ProfileConnection(profileId: profile.id, connectionId: plex.id, userIdentifier: 'owner', userToken: 'tok'),
       );
 
       binder.start();
-      await pumpUntil(() async => failing.calls == 1 && !activeProfile.isBinding);
+      await pumpUntil(() async => failing.refreshCalls == 1 && !activeProfile.isBinding);
       expect(activeProfile.lastBindingSucceeded, isFalse);
 
       // A passive data change (an unrelated connection appearing) must not
       // re-run the failed bind — mid-session retries can pop PIN prompts.
-      await connections.upsert(_jellyfinConnection2());
+      await connections.upsert(_plexConnection2());
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(failing.calls, 1);
+      expect(failing.refreshCalls, 1);
 
       // An explicit rebind clears the marker and retries.
       await binder.rebindActive();
-      expect(failing.calls, greaterThan(1));
+      expect(failing.refreshCalls, greaterThan(1));
     });
 
     test('passive rebind of a protected Plex Home profile never prompts for a PIN', () async {
@@ -1581,55 +1512,45 @@ Map<String, dynamic> _serverJson({
   ],
 };
 
-JellyfinConnection _jellyfinConnection() {
-  return JellyfinConnection(
-    id: 'jf-machine/user-a',
-    baseUrl: 'https://jellyfin.example',
-    serverName: 'Jellyfin',
-    serverMachineId: 'jf-machine',
-    userId: 'user-a',
-    userName: 'User A',
-    accessToken: 'token',
-    deviceId: 'device',
+PlexAccountConnection _plexConnection() {
+  return PlexAccountConnection(
+    id: 'plex.account.a',
+    accountToken: 'account-token-a',
+    clientIdentifier: 'client-a',
+    accountLabel: 'User A',
+    servers: [_server(accessToken: 'tok')],
     createdAt: DateTime(2026, 1, 1),
   );
 }
 
-JellyfinConnection _jellyfinConnection2() {
-  return JellyfinConnection(
-    id: 'jf-other/user-b',
-    baseUrl: 'https://other.example',
-    serverName: 'Other',
-    serverMachineId: 'jf-other',
-    userId: 'user-b',
-    userName: 'User B',
-    accessToken: 'token-b',
-    deviceId: 'device',
+PlexAccountConnection _plexConnection2() {
+  return PlexAccountConnection(
+    id: 'plex.account.b',
+    accountToken: 'account-token-b',
+    clientIdentifier: 'client-b',
+    accountLabel: 'User B',
+    servers: [_server(accessToken: 'tok-b', clientIdentifier: 'srv-2')],
     createdAt: DateTime(2026, 1, 2),
   );
 }
 
-class _GatedJellyfinManager extends MultiServerManager {
+class _GatedPlexManager extends MultiServerManager {
   final Completer<void> gate = Completer<void>();
   int calls = 0;
 
   @override
-  Future<bool> addJellyfinConnection(JellyfinConnection connection) async {
+  Future<Set<String>> refreshTokensForProfile(
+    PlexAccountConnection connection, {
+    required String profileId,
+    Duration timeout = MediaServerTimeouts.perServerConnect,
+  }) async {
     calls++;
     if (calls == 1) await gate.future;
-    updateServerStatus(ServerId(connection.serverMachineId), true);
-    return true;
-  }
-}
-
-class _CountingFailingJellyfinManager extends MultiServerManager {
-  int calls = 0;
-
-  @override
-  Future<bool> addJellyfinConnection(JellyfinConnection connection) async {
-    calls++;
-    updateServerStatus(ServerId(connection.serverMachineId), false);
-    return false;
+    final ids = connection.servers.map((server) => server.clientIdentifier).toSet();
+    for (final id in ids) {
+      updateServerStatus(ServerId(id), true);
+    }
+    return ids;
   }
 }
 
@@ -1727,33 +1648,6 @@ class _RecordingPlexManager extends MultiServerManager {
       updateServerStatus(ServerId(id), true);
     }
     return ids;
-  }
-}
-
-class _BlockingMixedMultiServerManager extends MultiServerManager {
-  final plexStarted = Completer<void>();
-  final releasePlex = Completer<void>();
-  final jellyfinStarted = Completer<void>();
-
-  @override
-  Future<Set<String>> refreshTokensForProfile(
-    PlexAccountConnection connection, {
-    required String profileId,
-    Duration timeout = MediaServerTimeouts.perServerConnect,
-  }) async {
-    if (!plexStarted.isCompleted) plexStarted.complete();
-    await releasePlex.future;
-    for (final server in connection.servers) {
-      updateServerStatus(ServerId(server.clientIdentifier), false);
-    }
-    return const {};
-  }
-
-  @override
-  Future<bool> addJellyfinConnection(JellyfinConnection connection) async {
-    if (!jellyfinStarted.isCompleted) jellyfinStarted.complete();
-    updateServerStatus(ServerId(connection.serverMachineId), true);
-    return true;
   }
 }
 

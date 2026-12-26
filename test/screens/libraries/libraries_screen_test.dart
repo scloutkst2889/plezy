@@ -26,7 +26,6 @@ import 'package:plezy/media/server_capabilities.dart';
 import 'package:plezy/mixins/refreshable.dart';
 import 'package:plezy/mixins/tab_visibility_aware.dart';
 import 'package:plezy/providers/discover_provider.dart';
-import 'package:plezy/providers/download_provider.dart';
 import 'package:plezy/providers/hidden_libraries_provider.dart';
 import 'package:plezy/providers/libraries_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
@@ -54,7 +53,6 @@ import 'package:shared_preferences_platform_interface/in_memory_shared_preferenc
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:shared_preferences_platform_interface/types.dart';
 
-import '../../test_helpers/download_fixtures.dart';
 import '../../test_helpers/library_tab_scaffold.dart';
 import '../../test_helpers/media_items.dart';
 import '../../test_helpers/multi_server_fixtures.dart';
@@ -88,7 +86,7 @@ const _sharedLibrary = MediaLibrary(
 // server has a live fake client, so the browse tab loads real (fake) pages.
 const _musicLibrary = MediaLibrary(
   id: 'music',
-  backend: MediaBackend.jellyfin,
+  backend: MediaBackend.plex,
   title: 'Music',
   kind: MediaKind.artist,
   serverId: 'server-c',
@@ -97,7 +95,7 @@ const _musicLibrary = MediaLibrary(
 // tab it hands off to both load.
 const _jellyfinMovies = MediaLibrary(
   id: 'jf-movies',
-  backend: MediaBackend.jellyfin,
+  backend: MediaBackend.plex,
   title: 'Movies',
   kind: MediaKind.movie,
   serverId: 'server-c',
@@ -116,7 +114,7 @@ const _longLibrary = MediaLibrary(
 // A second server, so the picker title adds the server-name line.
 const _otherServerLibrary = MediaLibrary(
   id: 'movies',
-  backend: MediaBackend.jellyfin,
+  backend: MediaBackend.plex,
   title: 'Movies',
   kind: MediaKind.movie,
   serverId: 'server-b',
@@ -857,8 +855,6 @@ final class _Harness {
     ValueListenable<bool>? enabled,
     Size viewport = const Size(1280, 720),
   }) async {
-    final downloads = NoSyncRulesDownloadProvider();
-    addTearDown(downloads.dispose);
     tester.view.physicalSize = viewport;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -876,7 +872,6 @@ final class _Harness {
           ChangeNotifierProvider<LibrariesProvider>.value(value: libraries),
           ChangeNotifierProvider<HiddenLibrariesProvider>.value(value: hiddenLibraries),
           ChangeNotifierProvider<MultiServerProvider>.value(value: multiServer),
-          ChangeNotifierProvider<DownloadProvider>.value(value: downloads),
         ],
         child: InputModeTracker(
           child: MaterialApp(
@@ -964,10 +959,10 @@ class _PagedClient implements MediaServerClient {
   String get serverName => 'Server C';
 
   @override
-  MediaBackend get backend => MediaBackend.jellyfin;
+  MediaBackend get backend => MediaBackend.plex;
 
   @override
-  ServerCapabilities get capabilities => ServerCapabilities.jellyfin;
+  ServerCapabilities get capabilities => ServerCapabilities.plex;
 
   @override
   Future<List<MediaSort>> fetchSortOptions(String libraryId, {String? libraryType}) async => const [];
@@ -989,7 +984,7 @@ class _PagedClient implements MediaServerClient {
       items: [
         testMediaItem(
           id: 'artist-$pageRequestCount',
-          backend: MediaBackend.jellyfin,
+          backend: MediaBackend.plex,
           kind: MediaKind.artist,
           title: 'Artist',
           serverId: serverId.value,

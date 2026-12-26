@@ -1,15 +1,11 @@
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/media/ids.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:plezy/connection/connection.dart';
 import 'package:plezy/providers/offline_mode_provider.dart';
-import 'package:plezy/services/jellyfin_client.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/plex_auth_service.dart';
 
-import '../test_helpers/backend_client_fixtures.dart';
 import '../test_helpers/multi_server_fixtures.dart';
 import '../test_helpers/prefs.dart';
 
@@ -98,33 +94,6 @@ void main() {
       p.dispose();
       manager.dispose();
     });
-
-    for (final (label, mark) in <(String, void Function(MultiServerManager, ServerId))>[
-      ('auth-error', (m, id) => m.debugMarkAuthErrorForTesting(id)),
-      ('access-denied', (m, id) => m.debugMarkAccessDeniedForTesting(id)),
-    ]) {
-      test('$label-only visible servers do not collapse to generic offline', () async {
-        final manager = MultiServerManager();
-        final client = JellyfinClient.forTesting(
-          connection: _jellyfinConnection(),
-          httpClient: MockClient((_) async => http.Response('', 401)),
-        );
-        manager.debugRegisterJellyfinClientForTesting(client, online: false);
-        final multi = testMultiServerProvider(manager);
-        final p = OfflineModeProvider(manager, multiServerProvider: multi);
-        await p.initialize();
-
-        mark(manager, ServerId('jf-machine'));
-        await Future<void>.delayed(Duration.zero);
-
-        expect(multi.refusedServerIds, contains('jf-machine'));
-        expect(p.isOffline, isFalse);
-
-        p.dispose();
-        multi.dispose();
-        manager.dispose();
-      });
-    }
 
     test('expected but unreachable visible servers enter offline without live clients', () async {
       final manager = MultiServerManager();
@@ -333,13 +302,3 @@ PlexAccountConnection _plexConnection() {
     createdAt: DateTime.fromMillisecondsSinceEpoch(0),
   );
 }
-
-JellyfinConnection _jellyfinConnection() => testJellyfinConnection(
-  machineId: 'jf-machine',
-  userId: 'user-a',
-  baseUrl: 'https://jellyfin.example',
-  serverName: 'Jellyfin',
-  userName: 'User A',
-  deviceId: 'device',
-  createdAt: DateTime.fromMillisecondsSinceEpoch(0),
-);

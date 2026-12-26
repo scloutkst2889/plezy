@@ -20,7 +20,8 @@ import '../../widgets/app_icon.dart';
 import '../../widgets/bottom_sheet_header.dart';
 import '../../widgets/overlay_sheet.dart';
 import '../../widgets/setting_tile.dart';
-import '../../widgets/supporter_sheet.dart';
+
+Future<void> _noopSupporterSheet(BuildContext _) async {}
 
 /// Settings > Appearance row for the home-screen icon; opens [AppIconPickerSheet].
 ///
@@ -57,7 +58,7 @@ class AppIconSetting extends StatelessWidget {
 /// Grid of every app icon, default first, with the current one marked. Locked
 /// alternates open the Supporter sheet and apply only once it unlocks them.
 class AppIconPickerSheet extends StatefulWidget {
-  const AppIconPickerSheet({super.key, @visibleForTesting this.openSupporterSheet = showSupporterSheet});
+  const AppIconPickerSheet({super.key, @visibleForTesting this.openSupporterSheet = _noopSupporterSheet});
 
   /// Opens the Supporter purchase sheet for a locked icon.
   final Future<void> Function(BuildContext context) openSupporterSheet;

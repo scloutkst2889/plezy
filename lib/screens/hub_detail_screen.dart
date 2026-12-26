@@ -255,8 +255,7 @@ class _HubDetailScreenState extends State<HubDetailScreen>
         });
   }
 
-  bool _shouldUsePaginatedLoader(MediaServerClient client) =>
-      client.backend.usesMediaBrowserApi && widget.hub.id.endsWith('.recent');
+  bool _shouldUsePaginatedLoader(MediaServerClient _) => false;
 
   @override
   Future<LibraryPage<MediaItem>> fetchPage(int start, int size, AbortController? abort) async {
@@ -334,12 +333,8 @@ class _HubDetailScreenState extends State<HubDetailScreen>
 
       _applySort();
       if (!usesCustomLoader && !_usesPaginatedLoader && client != null && loadedCount < totalCount) {
-        _replaceContinuationItems = !client.backend.usesMediaBrowserApi;
-        if (_replaceContinuationItems) {
-          _continuation.setContinuation(startIndex: 0, totalCount: 1);
-        } else {
-          _continuation.setContinuation(startIndex: loadedCount, totalCount: totalCount);
-        }
+        _replaceContinuationItems = true;
+        _continuation.setContinuation(startIndex: 0, totalCount: 1);
         unawaited(_continuation.loadRemaining());
       } else if (_usesPaginatedLoader && loadedCount < totalCount) {
         _scheduleNextHubPageCheck();

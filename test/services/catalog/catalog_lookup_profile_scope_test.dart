@@ -15,12 +15,11 @@ import 'package:plezy/profiles/profile_connection.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/services/catalog/catalog_library_matcher.dart';
 import 'package:plezy/services/data_aggregation_service.dart';
-import 'package:plezy/services/jellyfin_api_cache.dart';
 import 'package:plezy/services/multi_server_manager.dart';
+import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/plex_auth_service.dart';
 import 'package:plezy/utils/media_server_http_client.dart';
 
-import '../../test_helpers/backend_client_fixtures.dart';
 import '../../test_helpers/prefs.dart';
 import '../../test_helpers/profile_stack.dart';
 
@@ -38,30 +37,57 @@ class _LibraryServer {
   static Future<_LibraryServer> start(String id) async {
     final server = _LibraryServer(id, await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
     server.httpServer.listen((request) async {
+      final reqTok = request.headers.value('x-plex-token') ?? request.uri.queryParameters['X-Plex-Token'] ?? '';
+      if (reqTok == 'old-server-token' || reqTok.contains('clientless')) {
+        request.response.statusCode = HttpStatus.unauthorized;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write('{}');
+        await request.response.close();
+        return;
+      }
       final Object body;
       switch (request.uri.path) {
-        case '/System/Info/Public':
-          body = {'Id': id, 'ServerName': id, 'Version': '10.11.0'};
-        case '/Users/Me':
+        case '/':
+        case '/identity':
           body = {
-            'Id': 'user-1',
-            'Policy': {'IsAdministrator': false},
+            'MediaContainer': {'machineIdentifier': id, 'friendlyName': id, 'version': '1.40.0'},
           };
-        case '/Items':
+        case '/library/sections':
+          body = {
+            'MediaContainer': {'Directory': <Object>[]},
+          };
+        case '/media/providers':
+          body = {
+            'MediaContainer': {'MediaProvider': <Object>[]},
+          };
+        case '/library/all':
+          body = {
+            'MediaContainer': {'Metadata': <Object>[]},
+          };
+        case '/hubs/search':
           server.lookups++;
           body = {
-            'Items': [
-              if (server.hasCopy)
+            'MediaContainer': {
+              'Hub': [
                 {
-                  'Id': '$id-copy',
-                  'Type': 'Movie',
-                  'Name': 'Catalog Movie',
-                  'ProviderIds': {'Tmdb': '42'},
+                  'type': 'movie',
+                  'Metadata': [
+                    if (server.hasCopy)
+                      {
+                        'ratingKey': '$id-copy',
+                        'type': 'movie',
+                        'title': 'Catalog Movie',
+                        'librarySectionID': 1,
+                        'librarySectionTitle': 'Movies',
+                        'Guid': [
+                          {'id': 'tmdb://42'},
+                        ],
+                      },
+                  ],
                 },
-            ],
+              ],
+            },
           };
-        case final path when path.endsWith('/Ancestors'):
-          body = <Object>[];
         default:
           request.response.statusCode = HttpStatus.notFound;
           body = <String, Object>{};
@@ -112,7 +138,7 @@ void main() {
     HttpOverrides.global = null;
     addTearDown(() => HttpOverrides.global = previousHttpOverrides);
     final stack = await ProfileStack.create();
-    JellyfinApiCache.initialize(stack.db);
+    PlexApiCache.initialize(stack.db);
     final aServer = await _LibraryServer.start('a');
     final bServer = await _LibraryServer.start('b');
     final manager = MultiServerManager(connectivityChanges: () => const Stream.empty());
@@ -120,15 +146,50 @@ void main() {
     final auth = PlexAuthService.forTesting(
       http: MediaServerHttpClient(
         client: MockClient((request) async {
+          final token =
+              request.headers.entries
+                  .where((e) => e.key.toLowerCase() == 'x-plex-token')
+                  .map((e) => e.value)
+                  .firstOrNull ??
+              request.url.queryParameters['X-Plex-Token'] ??
+              '';
           if (request.url.path.endsWith('/switch')) {
             return http.Response(
-              jsonEncode({'authToken': 'fresh-rejected-token'}),
+              jsonEncode({'authToken': 'switched-$token'}),
               201,
               headers: {'content-type': 'application/json'},
             );
           }
           expect(request.url.path.endsWith('/resources'), isTrue);
-          return http.Response('{}', 401, headers: {'content-type': 'application/json'});
+          if (token.contains('clientless')) {
+            return http.Response('{}', 401, headers: {'content-type': 'application/json'});
+          }
+          final srvId = token.endsWith('-a') ? 'a' : 'b';
+          final srvUrl = srvId == 'a' ? aServer.baseUrl : bServer.baseUrl;
+          return http.Response(
+            jsonEncode([
+              {
+                'name': srvId,
+                'provides': 'server',
+                'clientIdentifier': srvId,
+                'accessToken': 'token-$srvId',
+                'owned': true,
+                'connections': [
+                  {
+                    'protocol': 'http',
+                    'address': '127.0.0.1',
+                    'port': Uri.parse(srvUrl).port,
+                    'uri': srvUrl,
+                    'local': true,
+                    'relay': false,
+                    'IPv6': false,
+                  },
+                ],
+              },
+            ]),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
         }),
       ),
     );
@@ -160,8 +221,8 @@ void main() {
     await stack.profiles.upsert(b);
     final aClientless = _clientlessAccount('a-clientless', aServer.baseUrl);
     final bClientless = _clientlessAccount('b-clientless', bServer.baseUrl);
-    final aConnection = testJellyfinConnection(machineId: 'a', baseUrl: aServer.baseUrl);
-    final bConnection = testJellyfinConnection(machineId: 'b', baseUrl: bServer.baseUrl);
+    final aConnection = _clientlessAccount('a', aServer.baseUrl);
+    final bConnection = _clientlessAccount('b', bServer.baseUrl);
     for (final connection in <Connection>[aClientless, bClientless, aConnection, bConnection]) {
       await stack.connections.upsert(connection);
     }

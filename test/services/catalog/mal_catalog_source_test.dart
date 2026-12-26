@@ -17,7 +17,6 @@ import 'package:plezy/services/catalog/catalog_library_matcher.dart';
 import 'package:plezy/services/catalog/catalog_source.dart';
 import 'package:plezy/services/catalog/mal_catalog_source.dart';
 import 'package:plezy/services/data_aggregation_service.dart';
-import 'package:plezy/services/jellyfin_api_cache.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/trackers/fribb_index.dart';
@@ -110,8 +109,6 @@ Future<void> _expectNativeLibraryMatch(
 
   final MediaServerClient client = switch (backend) {
     MediaBackend.plex => testPlexClient(handler: respond),
-    MediaBackend.jellyfin => testJellyfinClient(handler: respond),
-    MediaBackend.emby => testEmbyClient(handler: respond),
   };
   final manager = MultiServerManager()..debugRegisterClientForTesting(client);
   final multiServer = MultiServerProvider(manager, DataAggregationService(manager));
@@ -395,7 +392,6 @@ void main() {
       setUp(() {
         db = AppDatabase.forTesting(NativeDatabase.memory());
         PlexApiCache.initialize(db);
-        JellyfinApiCache.initialize(db);
       });
 
       tearDown(() async {

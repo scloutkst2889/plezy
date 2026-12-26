@@ -13,8 +13,6 @@ import '../../../media/ids.dart';
 import '../../../media/media_item.dart';
 import '../../../media/media_item_types.dart';
 import '../../../providers/playback_state_provider.dart';
-import '../../../services/download_artwork_service.dart';
-import '../../../services/download_storage_service.dart';
 import '../../../services/pip_service.dart';
 import '../../../services/settings_service.dart';
 import '../../../utils/platform_detector.dart';
@@ -379,14 +377,10 @@ class VideoPlayerPlayNextOverlay extends StatelessWidget {
     if (thumbPath == null) return null;
     final serverId = serverIdOrNull(episode.serverId);
     final client = context.tryGetMediaClientForServer(serverId);
-    final localFilePath = serverId == null
-        ? null
-        : DownloadArtworkService.localPathSync(DownloadStorageService.instance, serverId, thumbPath);
-    if (client == null && localFilePath == null) return null;
+    if (client == null) return null;
     final image = OptimizedMediaImage.thumb(
       client: client,
       imagePath: thumbPath,
-      localFilePath: localFilePath,
       fit: BoxFit.cover,
       placeholder: (_, _) => const SizedBox.shrink(),
       errorWidget: (_, _, _) => const SizedBox.shrink(),

@@ -104,35 +104,37 @@ void main() {
     expect(tester.getTopLeft(find.text('Kids')).dy, lessThan(tester.getTopLeft(find.text('Owner')).dy));
   });
 
-  testWidgets('passes derived Jellyfin avatar URLs only to linked profile tiles', (tester) async {
+  testWidgets('passes derived Plex Home avatar URLs only to linked profile tiles', (tester) async {
     final linkedProfile = Profile.local(id: 'local-linked', displayName: 'Linked', createdAt: DateTime(2026, 1, 1));
     final unlinkedProfile = Profile.local(
       id: 'local-unlinked',
       displayName: 'Unlinked',
       createdAt: DateTime(2026, 1, 2),
     );
-    final jellyfin = JellyfinConnection(
-      id: 'jf-machine/jf-user',
-      baseUrl: 'https://jellyfin.example',
-      serverName: 'Jellyfin',
-      serverMachineId: 'jf-machine',
-      userId: 'jf-user',
-      userName: 'Linked',
-      accessToken: 'secret-token',
-      deviceId: 'device-1',
-      primaryImageTag: 'primary-tag',
-      createdAt: DateTime(2025, 12, 1),
-    );
+    final plex = _plexAccount('Bob');
     final link = ProfileConnection(
       profileId: linkedProfile.id,
-      connectionId: jellyfin.id,
-      userIdentifier: jellyfin.userId,
+      connectionId: plex.id,
+      userIdentifier: 'home-u1',
+    );
+    final homeUser = PlexHomeUser(
+      id: 1,
+      uuid: 'home-u1',
+      title: 'Linked',
+      thumb: 'https://plex.tv/users/home-u1/avatar',
+      hasPassword: false,
+      restricted: false,
+      updatedAt: null,
+      admin: false,
+      guest: false,
+      protected: false,
     );
     await _pumpPicker(
       tester,
       profiles: [linkedProfile, unlinkedProfile],
-      connections: [jellyfin],
+      connections: [plex],
       profileConnections: [link],
+      homeUsers: [homeUser],
     );
 
     final linkedAvatar = tester.widget<ProfileAvatar>(
@@ -141,11 +143,7 @@ void main() {
     final unlinkedAvatar = tester.widget<ProfileAvatar>(
       find.byWidgetPredicate((widget) => widget is ProfileAvatar && widget.profile?.id == unlinkedProfile.id),
     );
-    expect(linkedAvatar.avatarUrl, isNotNull);
-    expect(
-      linkedAvatar.avatarUrl,
-      'https://jellyfin.example/Users/jf-user/Images/Primary?tag=primary-tag&maxWidth=240&maxHeight=240',
-    );
+    expect(linkedAvatar.avatarUrl, 'https://plex.tv/users/home-u1/avatar');
     expect(unlinkedAvatar.avatarUrl, isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());

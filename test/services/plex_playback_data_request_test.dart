@@ -2197,13 +2197,12 @@ void main() {
       expect(data.videoUrl, contains('/library/parts/10/file.mkv'));
     });
 
-    test('external URL and download resolution propagate typed request failures', () async {
+    test('external URL resolution propagates typed request failures', () async {
       final client = makeClient((_) async => http.Response('{}', 401, headers: {'content-type': 'application/json'}));
       addTearDown(client.close);
       final item = testMediaItem(id: '42', backend: MediaBackend.plex, kind: MediaKind.movie, serverId: 'server-id');
 
       await expectLater(client.resolveExternalPlayback(item), throwsA(isA<MediaServerHttpException>()));
-      await expectLater(client.resolveDownload(item), throwsA(isA<MediaServerHttpException>()));
     });
   });
 }

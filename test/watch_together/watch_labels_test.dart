@@ -12,11 +12,11 @@ MediaVersion _version({String? name}) =>
 
 final _bigTrouble = testMediaItem(
   id: 'bt',
-  backend: MediaBackend.jellyfin,
+  backend: MediaBackend.plex,
   title: 'Big Trouble',
   year: 2002,
-  serverId: 'jf',
-  serverName: 'jf-test',
+  serverId: 'plex',
+  serverName: 'plex-test',
   durationMs: 5106528,
 );
 
@@ -54,7 +54,7 @@ void main() {
     final details = watchCopyDetails(copy);
 
     expect(details, startsWith(_version().displayLabel));
-    expect(details, contains('jf-test'));
+    expect(details, contains('plex-test'));
     expect(details, isNot(contains('Big Trouble')));
     expect(watchCopyTitle(copy), contains('Big Trouble'));
   });

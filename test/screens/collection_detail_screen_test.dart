@@ -16,12 +16,8 @@ import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/server_capabilities.dart';
-import 'package:plezy/providers/download_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/screens/collection_detail_screen.dart';
-import 'package:plezy/services/download_manager_service.dart';
-import 'package:plezy/services/download_storage_service.dart';
-import 'package:plezy/services/jellyfin_api_cache.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/settings_service.dart';
@@ -334,43 +330,30 @@ Future<_CollectionHarness> _createHarness(List<MediaItem> items, {int? pageSize}
 
   final database = AppDatabase.forTesting(NativeDatabase.memory());
   PlexApiCache.initialize(database);
-  JellyfinApiCache.initialize(database);
-
-  final downloadManager = DownloadManagerService(
-    database: database,
-    storageService: DownloadStorageService.instance,
-    clientResolver: (serverId, {clientScopeId}) => null,
-  );
-  downloadManager.recoveryFuture = Future<void>.value();
-  final downloadProvider = DownloadProvider.forTesting(downloadManager: downloadManager, database: database);
-  await downloadProvider.ensureInitialized();
 
   final client = _CollectionClient(items, pageSize: pageSize);
   final manager = MultiServerManager()..debugRegisterClientForTesting(client);
   final multiServerProvider = testMultiServerProvider(manager);
 
   addTearDown(() async {
-    downloadProvider.dispose();
-    downloadManager.dispose();
     multiServerProvider.dispose();
+    manager.dispose();
     await database.close();
   });
 
-  return _CollectionHarness(multiServerProvider: multiServerProvider, downloadProvider: downloadProvider);
+  return _CollectionHarness(multiServerProvider: multiServerProvider);
 }
 
 class _CollectionHarness {
   final MultiServerProvider multiServerProvider;
-  final DownloadProvider downloadProvider;
 
-  const _CollectionHarness({required this.multiServerProvider, required this.downloadProvider});
+  const _CollectionHarness({required this.multiServerProvider});
 
   Widget wrap(Widget child) {
     return TranslationProvider(
       child: MultiProvider(
         providers: [
           ChangeNotifierProvider<MultiServerProvider>.value(value: multiServerProvider),
-          ChangeNotifierProvider<DownloadProvider>.value(value: downloadProvider),
         ],
         child: InputModeTracker(
           child: MaterialApp(theme: monoTheme(MonoPalette.dark), home: child),

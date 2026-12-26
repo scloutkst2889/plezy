@@ -10,9 +10,7 @@ import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_kind.dart';
-import 'package:plezy/models/download_models.dart';
 import 'package:plezy/profiles/active_profile_provider.dart';
-import 'package:plezy/providers/download_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/services/music/music_playback_service.dart';
 import 'package:plezy/services/settings_service.dart';
@@ -50,17 +48,6 @@ class _RecordingNavigatorObserver extends NavigatorObserver {
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     pushedRoutes.add(route);
   }
-}
-
-class _FakeDownloadProvider extends ChangeNotifier implements DownloadProvider {
-  @override
-  DownloadProgress? getProgress(String globalKey) => null;
-
-  @override
-  bool hasSyncRule(String globalKey) => false;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// Fixed-state fake: reports a playing session with a single-track queue.
@@ -154,7 +141,6 @@ void main() {
     TargetPlatform platform = TargetPlatform.android,
     NavigatorObserver? navigatorObserver,
     ActiveProfileProvider? activeProfileProvider,
-    DownloadProvider? downloadProvider,
     MiniPlayerInsetController? insets,
     TextDirection textDirection = TextDirection.ltr,
   }) {
@@ -174,7 +160,6 @@ void main() {
           Provider<MusicUiRouteObserver>.value(value: observer),
           if (activeProfileProvider != null)
             ChangeNotifierProvider<ActiveProfileProvider>.value(value: activeProfileProvider),
-          if (downloadProvider != null) ChangeNotifierProvider<DownloadProvider>.value(value: downloadProvider),
         ],
         child: MaterialApp(
           theme: monoTheme(MonoPalette.dark).copyWith(platform: platform),
@@ -408,10 +393,8 @@ void main() {
     tester,
   ) async {
     final stack = await ProfileStack.create(withStorage: false);
-    final downloadProvider = _FakeDownloadProvider();
     addTearDown(() async {
       await stack.dispose();
-      downloadProvider.dispose();
     });
     final service = _FakeMusicService(track: _track);
     final observer = MusicUiRouteObserver();
@@ -421,7 +404,6 @@ void main() {
         service: service,
         observer: observer,
         activeProfileProvider: stack.active,
-        downloadProvider: downloadProvider,
       ),
     );
     await tester.pumpAndSettle();

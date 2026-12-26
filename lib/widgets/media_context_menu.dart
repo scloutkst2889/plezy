@@ -19,17 +19,13 @@ import '../services/plex_client.dart';
 import '../services/media_list_playback_launcher.dart';
 import '../services/music/music_playback_service.dart';
 import '../services/offline_watch_sync_service.dart';
-import '../services/playlist_items_loader.dart';
 import '../services/recent_tags_service.dart';
 import '../services/watch_actions.dart';
 import '../services/deep_links/item_links.dart';
 import '../services/catalog/library_watchlist_candidates.dart';
-import '../utils/content_utils.dart';
 import '../utils/delete_impact.dart';
-import '../utils/download_utils.dart';
+import '../utils/playlist_actions.dart';
 import '../utils/focus_utils.dart';
-import '../utils/global_key_utils.dart';
-import '../providers/download_provider.dart';
 import '../providers/multi_server_provider.dart';
 import '../providers/offline_mode_provider.dart';
 import '../providers/catalog_sources_provider.dart';
@@ -43,7 +39,6 @@ import '../utils/music_navigation.dart';
 import '../utils/platform_detector.dart';
 import '../utils/snackbar_helper.dart';
 import '../utils/dialogs.dart';
-import '../utils/downloads_folder_actions.dart';
 import '../services/external_player_service.dart';
 import 'collection_picker_dialog.dart';
 import '../screens/plex_match_screen.dart';
@@ -51,7 +46,6 @@ import '../screens/media_detail_screen.dart';
 import '../screens/metadata_edit_screen.dart';
 import '../screens/music/album_detail_screen.dart';
 import '../screens/music/artist_detail_screen.dart';
-import '../utils/smart_deletion_handler.dart';
 import '../utils/video_player_navigation.dart';
 import '../utils/deletion_notifier.dart';
 import '../widgets/app_menu.dart';
@@ -92,9 +86,6 @@ class _MenuContext {
   final bool watchlistRemoveOffered;
   final bool canDeleteFromServer;
 
-  /// A downloads folder (see [MediaContextMenu.isOffline]).
-  final bool isDownloadsFolder;
-
   const _MenuContext({
     required this.mediaItem,
     required this.playlist,
@@ -108,23 +99,7 @@ class _MenuContext {
     required this.showWatchlistEntry,
     required this.watchlistRemoveOffered,
     required this.canDeleteFromServer,
-  }) : isDownloadsFolder = false;
-
-  /// A downloads folder's entries act on local downloads, so none of the
-  /// server-side gates apply.
-  const _MenuContext.downloadsFolder(MediaItem this.mediaItem)
-    : playlist = null,
-      mediaClient = null,
-      catalogSources = null,
-      isAdmin = false,
-      canTranscode = false,
-      itemServerOnline = false,
-      canRemoveFromContinueWatching = false,
-      canEditMetadata = false,
-      showWatchlistEntry = false,
-      watchlistRemoveOffered = false,
-      canDeleteFromServer = false,
-      isDownloadsFolder = true;
+  });
 
   bool get isPlaylist => playlist != null;
   MediaKind? get mediaKind => mediaItem?.kind;
@@ -153,37 +128,6 @@ class _MenuOutcome {
   bool didNavigate = false;
 }
 
-/// The sync-rule / download entry set shared by the list (playlist/collection)
-/// and single-item menu branches: an existing rule offers manage/remove (plus
-/// download deletion when files exist), an existing download alone offers
-/// deletion, and otherwise the plain download entry — [downloadValue] names
-/// the action the calling branch dispatches on.
-List<_MenuAction> _syncDownloadMenuActions({
-  required bool hasSyncRule,
-  required bool hasAnyDownload,
-  required String downloadValue,
-}) {
-  _MenuAction deleteDownload() => _MenuAction(
-    value: 'delete_download',
-    icon: Symbols.delete_rounded,
-    label: t.downloads.deleteDownload,
-    destructive: true,
-  );
-  if (hasSyncRule) {
-    return [
-      _MenuAction(value: 'manage_sync', icon: Symbols.sync_rounded, label: t.downloads.manageSyncRule),
-      _MenuAction(value: 'remove_sync', icon: Symbols.sync_disabled_rounded, label: t.downloads.removeSyncRule),
-      if (hasAnyDownload) deleteDownload(),
-    ];
-  }
-  return [
-    if (hasAnyDownload)
-      deleteDownload()
-    else
-      _MenuAction(value: downloadValue, icon: Symbols.download_rounded, label: t.downloads.downloadNow),
-  ];
-}
-
 bool isAdminActionAllowedForMediaItem({
   required bool isOwnerOrAdmin,
   required MediaBackend? itemBackend,
@@ -194,29 +138,12 @@ bool isAdminActionAllowedForMediaItem({
   return isOwnerOrAdmin && !blockedByPlexHomeRole;
 }
 
-/// Whether "Delete from server" may be offered for an item.
-///
-/// Deliberately not folded into [isAdminActionAllowedForMediaItem]: on MediaBrowser servers
-/// the admin bit says nothing about deletion. `BaseItem.IsAuthorizedToDelete`
-/// consults `EnableContentDeletion` and the per-library grant only, and only
-/// the auto-created first user gets the former for free — so an administrator
-/// can lack the right (issue #1749) and a plain user can hold it. The server's
-/// per-item answer ([resolvedItemPermission], from
-/// [MediaDeletionPermissionClient]) is therefore the sole MediaBrowser condition,
-/// and anything unknown — offline, request failed, timed out, item invisible —
-/// stays hidden rather than offering a button that 401s.
-///
-/// Plex needs both: the account-level owner/admin gate, because Plex lets only
-/// the owning account delete, and the server's "Allow media deletion" switch
-/// ([resolvedItemPermission]), because PMS carries out the DELETE even with the
-/// switch off (#2897). An unknown switch stays hidden too.
 bool isMediaDeletionAllowed({
   required MediaBackend? itemBackend,
   required bool? resolvedItemPermission,
   required bool isAdminActionAllowed,
 }) => switch (itemBackend) {
   null => false,
-  MediaBackend.jellyfin || MediaBackend.emby => resolvedItemPermission == true,
   MediaBackend.plex => isAdminActionAllowed && resolvedItemPermission == true,
 };
 
@@ -331,13 +258,6 @@ class MediaContextMenuState extends State<MediaContextMenu> {
     _ => null,
   };
 
-  /// Item identifier used for playlist and download sync operations.
-  String _itemId() => switch (widget.item) {
-    MediaItem(:final id) => id,
-    MediaPlaylist(:final id) => id,
-    _ => '',
-  };
-
   /// Get the correct PlexClient for this item's server. Throws on
   /// non-Plex backends — Plex-only flows (Add to Collection, match,
   /// unmatch, etc.) call this directly. Backend-neutral flows must use
@@ -412,10 +332,8 @@ class MediaContextMenuState extends State<MediaContextMenu> {
       return;
     }
 
-    final menuActions = menu.isDownloadsFolder
-        ? _buildDownloadsFolderMenuActions(menu.mediaItem!)
-        : menu.isCollection || menu.isPlaylist
-        ? _buildListMenuActions(context, menu)
+    final menuActions = menu.isCollection || menu.isPlaylist
+        ? _buildListMenuActions()
         : _buildItemMenuActions(context, menu);
     for (var i = 0; i < widget.extraEntries.length; i++) {
       final entry = widget.extraEntries[i];
@@ -479,9 +397,6 @@ class MediaContextMenuState extends State<MediaContextMenu> {
     final playlist = _playlist;
     final mediaKind = mediaItem?.kind;
     final itemBackend = mediaItem?.backend ?? playlist?.backend;
-    if (widget.isOffline && mediaItem != null && mediaKind == MediaKind.collection) {
-      return _MenuContext.downloadsFolder(mediaItem);
-    }
 
     // Check if user has admin privileges. Backend-neutral: Plex uses the
     // server-owned flag (folded with the active Plex Home profile's admin
@@ -580,39 +495,11 @@ class MediaContextMenuState extends State<MediaContextMenu> {
     );
   }
 
-  /// Entries for a downloads folder (see [MediaContextMenu.isOffline]).
-  List<_MenuAction> _buildDownloadsFolderMenuActions(MediaItem folder) {
-    return [
-      if (!folder.isWatched)
-        _MenuAction(value: 'watch', icon: Symbols.check_circle_outline_rounded, label: t.mediaMenu.markAsWatched),
-      if (folder.isWatched || folder.isPartiallyWatched)
-        _MenuAction(value: 'unwatch', icon: Symbols.remove_circle_outline_rounded, label: t.mediaMenu.markAsUnwatched),
-      _MenuAction(
-        value: 'delete_folder_downloads',
-        icon: Symbols.delete_rounded,
-        label: t.downloads.deleteCollectionDownloads,
-        destructive: true,
-      ),
-    ];
-  }
-
   /// Entries for a playlist or collection.
-  List<_MenuAction> _buildListMenuActions(BuildContext context, _MenuContext menu) {
-    // Download + sync-rule management. Video and audio playlists and any
-    // collection qualify — collections can contain movies, episodes,
-    // shows, albums, and artists; audio playlists queue their tracks.
-    final playlist = menu.playlist;
-    final isDownloadablePlaylist =
-        playlist != null && (playlist.playlistType == 'video' || playlist.playlistType == 'audio');
+  List<_MenuAction> _buildListMenuActions() {
     return [
       _MenuAction(value: 'play', icon: Symbols.play_arrow_rounded, label: t.common.play),
       _MenuAction(value: 'shuffle', icon: Symbols.shuffle_rounded, label: t.mediaMenu.shufflePlay),
-      if ((isDownloadablePlaylist || menu.isCollection) && !PlatformDetector.isAppleTV())
-        ..._syncDownloadMenuActions(
-          hasSyncRule: Provider.of<DownloadProvider>(context, listen: false).hasSyncRule(_itemSyncRuleKey(context)),
-          hasAnyDownload: false,
-          downloadValue: menu.isPlaylist ? 'download_playlist' : 'download_collection',
-        ),
       _MenuAction(value: 'delete', icon: Symbols.delete_rounded, label: t.common.delete, destructive: true),
     ];
   }
@@ -766,45 +653,18 @@ class MediaContextMenuState extends State<MediaContextMenu> {
     ];
   }
 
-  /// Download, watchlist, add-to and delete entries — the item's place in
+  /// Watchlist, add-to and delete entries — the item's place in
   /// the user's libraries, ending with the destructive one.
   List<_MenuAction> _libraryMenuActions(BuildContext context, _MenuContext menu, MediaItem mediaItem) {
     final mediaKind = mediaItem.kind;
-    // Download options (for episodes, movies, shows, seasons, albums, and
-    // tracks — not artists, whose full discography is too large for a
-    // one-tap download). Apple TV has no user-accessible file storage —
-    // skip entirely.
-    final canDownload =
-        !PlatformDetector.isAppleTV() &&
-        (mediaItem.isVideoContent || mediaKind == MediaKind.album || mediaKind == MediaKind.track);
-    final downloadProvider = canDownload ? Provider.of<DownloadProvider>(context, listen: false) : null;
     return [
-      if (downloadProvider != null)
-        ..._syncDownloadMenuActions(
-          hasSyncRule: downloadProvider.hasSyncRule(_itemSyncRuleKey(context)),
-          hasAnyDownload: downloadProvider.getProgress(mediaItem.globalKey) != null,
-          downloadValue: 'download',
-        ),
       if (menu.showWatchlistEntry)
         _MenuAction(
           value: 'toggle_watchlist',
           icon: menu.watchlistRemoveOffered ? Symbols.bookmark_remove_rounded : Symbols.bookmark_add_rounded,
           label: menu.watchlistRemoveOffered ? t.explore.removeFromWatchlist : t.explore.addToWatchlist,
         ),
-      // Add to... (for episodes, movies, shows, and seasons). Every backend
-      // implements the playlist and collection create/add calls; which
-      // destinations are offered follows [_MenuContext.canManageCollections].
       if (mediaItem.isVideoContent) _MenuAction(value: 'add_to', icon: Symbols.add_rounded, label: t.common.addTo),
-      // Delete media item (for episodes, movies, shows, and seasons). Routed
-      // through `MediaServerClient.deleteMediaItem`, which every backend
-      // implements (DELETE /library/metadata/{id} for Plex and
-      // DELETE /Items/{id} for MediaBrowser servers); the kind and permission checks were
-      // resolved together in [_resolveMenuContext].
-      //
-      // The label names the kind. One shared "Delete from server" string for
-      // an episode, a season and a whole show is what let #1781 happen: the
-      // reporter hit the show-level entry believing it acted on the episode
-      // he had highlighted.
       if (menu.canDeleteFromServer)
         _MenuAction(
           value: 'delete_media',
@@ -833,9 +693,7 @@ class MediaContextMenuState extends State<MediaContextMenu> {
       }
       return;
     }
-    if (menu.isDownloadsFolder) {
-      await _dispatchDownloadsFolderSelection(context, selected, menu.mediaItem!);
-    } else if (menu.isCollection || menu.isPlaylist) {
+    if (menu.isCollection || menu.isPlaylist) {
       await _dispatchListSelection(context, selected, menu);
     } else {
       await _dispatchItemSelection(
@@ -857,27 +715,9 @@ class MediaContextMenuState extends State<MediaContextMenu> {
       case 'shuffle':
         await _handleShuffle(context, menu.isCollection, menu.isPlaylist);
         break;
-      case 'download_playlist' || 'download_collection':
-        await _handleDownloadList(context, isPlaylist: selected == 'download_playlist');
-        break;
-      case 'manage_sync':
-        await _handleManageSyncRule(context);
-        break;
-      case 'remove_sync':
-        await _handleRemoveSyncRule(context);
-        break;
       case 'delete':
         await _handleDelete(context, menu.isCollection, menu.isPlaylist);
         break;
-    }
-  }
-
-  Future<void> _dispatchDownloadsFolderSelection(BuildContext context, String? selected, MediaItem folder) async {
-    switch (selected) {
-      case 'watch' || 'unwatch':
-        await setDownloadsFolderWatched(context, folder, watched: selected == 'watch');
-      case 'delete_folder_downloads':
-        await deleteDownloadsFolder(context, folder);
     }
   }
 
@@ -949,18 +789,6 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         break;
       case 'play_external':
         await _handlePlayExternal(context);
-        break;
-      case 'download':
-        await _handleDownload(context);
-        break;
-      case 'delete_download':
-        await _handleDeleteDownload(context);
-        break;
-      case 'manage_sync':
-        await _handleManageSyncRule(context);
-        break;
-      case 'remove_sync':
-        await _handleRemoveSyncRule(context);
         break;
       case 'toggle_watchlist':
         await _handleWatchlistToggle(
@@ -1481,7 +1309,6 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         createPrompt: (title: t.playlists.create, label: t.playlists.playlistName, hint: t.playlists.enterPlaylistName),
         create: (name) => client.createPlaylist(title: name, items: [item]),
         createdLog: (playlist) => 'Successfully created playlist: ${playlist.title}',
-        eagerSyncId: (_) => null,
         add: () => client.addToPlaylist(playlistId: result, items: [item]),
         messages: (
           created: t.playlists.created,
@@ -1562,7 +1389,6 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         create: (name) =>
             client.createCollection(libraryId: resolvedLibraryId, title: name, items: [item], itemKind: itemKind),
         createdLog: (id) => 'Successfully created collection with ID: $id',
-        eagerSyncId: (id) => id,
         add: () => client.addToCollection(collectionId: result, items: [item]),
         messages: (
           created: t.collections.created,
@@ -1594,7 +1420,6 @@ class MediaContextMenuState extends State<MediaContextMenu> {
     required ({String title, String label, String hint}) createPrompt,
     required Future<T?> Function(String name) create,
     required String Function(T created) createdLog,
-    required String? Function(T created) eagerSyncId,
     required Future<bool> Function() add,
     required ({String created, String createError, String added, String addError}) messages,
     required VoidCallback notifyChanged,
@@ -1618,10 +1443,6 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         appLogger.d(createdLog(created));
         showSuccessSnackBar(context, messages.created);
         notifyChanged();
-        final syncId = eagerSyncId(created);
-        if (syncId != null) {
-          _triggerEagerSyncIfRuleExists(context, client.serverId, syncId);
-        }
       } else {
         appLogger.e('Failed to create $kind - API returned null');
         showErrorSnackBar(context, messages.createError);
@@ -1636,7 +1457,6 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         appLogger.d('Successfully added item(s) to $kind $result');
         showSuccessSnackBar(context, messages.added);
         notifyChanged();
-        _triggerEagerSyncIfRuleExists(context, client.serverId, result);
       } else {
         appLogger.e('Failed to add item(s) to $kind $result - API returned false');
         showErrorSnackBar(context, messages.addError);
@@ -1781,28 +1601,8 @@ class MediaContextMenuState extends State<MediaContextMenu> {
     if (!PlatformDetector.supportsExternalPlayers()) return;
 
     final item = _mediaItem!;
-
-    // Check if the item is downloaded and use local file path if available
-    final downloadProvider = Provider.of<DownloadProvider>(context, listen: false);
     final offlineWatchService = Provider.of<OfflineWatchSyncService>(context, listen: false);
-    // A downloaded file plays without its server, so a missing client only
-    // matters when streaming.
     final client = _tryGetMediaClientForItem();
-    final globalKey = item.globalKey;
-    if (downloadProvider.isDownloaded(globalKey)) {
-      final videoPath = await downloadProvider.getVideoFilePath(globalKey);
-      if (videoPath != null && context.mounted) {
-        final videoUrl = videoPath.contains('://') ? videoPath : 'file://$videoPath';
-        await ExternalPlayerService.launch(
-          context: context,
-          videoUrl: videoUrl,
-          metadata: item,
-          client: client,
-          offlineWatchService: offlineWatchService,
-        );
-        return;
-      }
-    }
 
     if (!context.mounted) return;
     if (client == null) {
@@ -1815,96 +1615,6 @@ class MediaContextMenuState extends State<MediaContextMenu> {
       client: client,
       offlineWatchService: offlineWatchService,
     );
-  }
-
-  /// One dialog-driven download flow for both list kinds — the sync/one-time
-  /// dialog wired to [showListDownloadOptionsAndQueue] via
-  /// [fetchAndQueueListDownload]. Playlists synthesise their root metadata
-  /// inside [downloadPlaylist]; collections pass the item itself.
-  Future<void> _handleDownloadList(BuildContext context, {required bool isPlaylist}) async {
-    final downloadProvider = Provider.of<DownloadProvider>(context, listen: false);
-    final client = _getMediaClientForItem();
-
-    if (isPlaylist) {
-      await downloadPlaylist(context, client: client, downloadProvider: downloadProvider, playlist: _playlist!);
-      return;
-    }
-
-    final collection = _mediaItem!;
-    await fetchAndQueueListDownload(
-      context,
-      client: client,
-      downloadProvider: downloadProvider,
-      fetchItems: () => fetchAllCollectionItemsPaged(
-        client,
-        collection.id,
-        libraryId: collection.libraryId,
-        libraryTitle: collection.libraryTitle,
-      ),
-      rootMetadata: collection,
-      targetType: ContentTypes.collection,
-    );
-  }
-
-  /// Handle download action
-  Future<void> _handleDownload(BuildContext context) async {
-    final downloadProvider = Provider.of<DownloadProvider>(context, listen: false);
-    // Backend-agnostic resolve so Jellyfin items can be downloaded too.
-    final client = _getMediaClientForItem();
-    await queueDownloadWithFeedback(context, metadata: _mediaItem!, client: client, downloadProvider: downloadProvider);
-  }
-
-  /// Handle delete download action
-  Future<void> _handleDeleteDownload(BuildContext context) async {
-    final downloadProvider = Provider.of<DownloadProvider>(context, listen: false);
-    final item = _mediaItem!;
-    final globalKey = item.globalKey;
-
-    final confirmed = await showDeleteConfirmation(
-      context,
-      title: t.downloads.deleteDownload,
-      message: t.downloads.deleteConfirm(title: item.displayTitle),
-    );
-
-    if (!confirmed || !context.mounted) return;
-
-    try {
-      // Use smart deletion handler (shows progress only if >500ms)
-      await SmartDeletionHandler.deleteWithProgress(context: context, provider: downloadProvider, globalKey: globalKey);
-
-      if (context.mounted) {
-        showSuccessSnackBar(context, t.downloads.downloadDeleted);
-        // DownloadProvider.deleteDownload now broadcasts the DeletionEvent,
-        // so DeletionAware screens (e.g. offline season detail) update without
-        // a duplicate notification here.
-        _notifyRefresh(item);
-      }
-    } catch (e) {
-      appLogger.e('Failed to delete download', error: e);
-      if (context.mounted) {
-        showErrorSnackBar(context, t.messages.errorLoading(error: localizedErrorReason(e)));
-      }
-    }
-  }
-
-  /// Resolve the sync-rule global key for whatever the menu item is — works
-  /// for items (shows/seasons/collections/movies/episodes) and playlists.
-  String _itemGlobalKey() {
-    final raw = widget.item;
-    return switch (raw) {
-      MediaItem() => raw.globalKey,
-      MediaPlaylist() => raw.globalKey,
-      _ => '',
-    };
-  }
-
-  String _itemSyncRuleKey(BuildContext context) {
-    final globalKey = _itemGlobalKey();
-    final serverId = _itemServerId;
-    if (serverId == null) return globalKey;
-    final client = context.tryGetMediaClientForServer(ServerId(serverId));
-    if (client == null) return globalKey;
-    return context.read<DownloadProvider>().syncRuleKeyForClient(client, _itemId(), serverId: ServerId(serverId));
   }
 
   String _itemDisplayTitle() => switch (widget.item) {
@@ -1929,43 +1639,6 @@ class MediaContextMenuState extends State<MediaContextMenu> {
     MediaKind.movie => t.mediaMenu.deleteMovieFromServer,
     _ => t.mediaMenu.deleteEpisodeFromServer,
   };
-
-  Future<void> _handleManageSyncRule(BuildContext context) => manageSyncRule(
-    context,
-    downloadProvider: context.read<DownloadProvider>(),
-    globalKey: _itemSyncRuleKey(context),
-    displayTitle: _itemDisplayTitle(),
-  );
-
-  /// Fire-and-forget: if a sync rule exists for the target list, run it now so
-  /// newly-added items download immediately instead of waiting for the next
-  /// cooldown-gated general pass. Fails silently — errors are logged only.
-  static void _triggerEagerSyncIfRuleExists(BuildContext context, ServerId serverId, String listId) {
-    try {
-      final downloadProvider = Provider.of<DownloadProvider>(context, listen: false);
-      final client = Provider.of<MultiServerProvider>(context, listen: false).getClientForServer(serverId);
-      final globalKey = client == null
-          ? buildGlobalKey(ServerId(serverId), listId)
-          : downloadProvider.syncRuleKeyForClient(client, listId, serverId: serverId);
-      if (!downloadProvider.hasSyncRule(globalKey)) return;
-      final serverManager = Provider.of<MultiServerProvider>(context, listen: false).serverManager;
-      unawaited(
-        downloadProvider.executeSyncRuleFor(globalKey, serverManager).catchError((e) {
-          appLogger.w('Eager sync-rule run failed for $globalKey: $e');
-          return null;
-        }),
-      );
-    } catch (e) {
-      appLogger.w('Failed to schedule eager sync-rule run: $e');
-    }
-  }
-
-  Future<void> _handleRemoveSyncRule(BuildContext context) => removeSyncRuleAndSnack(
-    context,
-    downloadProvider: context.read<DownloadProvider>(),
-    globalKey: _itemSyncRuleKey(context),
-    displayTitle: _itemDisplayTitle(),
-  );
 
   /// Handle delete media item action.
   ///

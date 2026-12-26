@@ -471,7 +471,7 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
   static const _kNowPlaying = 'nowPlaying';
   static const _kLibraries = 'libraries';
   static const _kSearch = 'search';
-  static const _kDownloads = 'downloads';
+  static const _kDashboard = 'dashboard';
   static const _kSettings = 'settings';
   static const _kReconnect = 'reconnect';
   static const _kFullscreen = 'fullscreen';
@@ -497,8 +497,6 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
   /// edge shadow. Every docked shape — collapsed, always-open, or D-pad
   /// focus-expanded — displaces content instead and stays transparent on TV.
   bool get _isFloatingPanel => _interactionExpanded && !widget.alwaysExpanded;
-
-  bool get _showDownloads => !PlatformDetector.isAppleTV();
 
   /// macOS has the system green button; mobile/TV have no OS fullscreen toggle.
   bool get _showFullscreenToggle => Platform.isWindows || Platform.isLinux;
@@ -639,12 +637,10 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
         return _kLibraries;
       case NavigationTabId.search:
         return _kSearch;
-      case NavigationTabId.downloads:
-        return _showDownloads ? _kDownloads : null;
+      case NavigationTabId.dashboard:
+        return _kDashboard;
       case NavigationTabId.settings:
         return _kSettings;
-      case NavigationTabId.liveTv:
-        return 'liveTv';
     }
   }
 
@@ -674,9 +670,9 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
     required List<_LibraryNavRow> visibleRows,
     required List<_LibraryNavRow> hiddenRows,
     required bool hasHiddenLibraries,
-    required bool hasLiveTv,
     required bool hasNowPlaying,
     required bool hasExplore,
+    required bool hasDashboard,
   }) {
     return {
       _kHome,
@@ -684,12 +680,11 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
       _kLibraries,
       if (hasExplore) _kExplore,
       _kSearch,
-      if (_showDownloads) _kDownloads,
+      if (hasDashboard) _kDashboard,
       _kSettings,
       _kReconnect,
       if (hasHiddenLibraries) _kHiddenLibraries,
       if (_showFullscreenToggle) _kFullscreen,
-      if (hasLiveTv) 'liveTv',
       ..._focusKeysForLibraryRows(visibleRows),
       if (_hiddenLibrariesExpanded) ..._focusKeysForLibraryRows(hiddenRows),
     };
@@ -755,9 +750,9 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
     List<_LibraryNavRow> visibleRows,
     List<_LibraryNavRow> hiddenRows, {
     required bool hasHiddenLibraries,
-    required bool hasLiveTv,
     required bool hasNowPlaying,
     required bool hasExplore,
+    required bool hasDashboard,
     required bool isCollapsed,
   }) {
     return [
@@ -766,9 +761,6 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
         _kHome,
         if (hasNowPlaying) _kNowPlaying,
         _kLibraries,
-        // Library rows render inside ExcludeFocus(excluding: !_librariesExpanded
-        // || isCollapsed); keep the D-pad order in lockstep with that render
-        // condition so a collapsed rail never targets a focus-excluded row.
         if (_librariesExpanded && !isCollapsed) ...[
           ..._focusKeysForLibraryRows(visibleRows),
           if (hasHiddenLibraries) ...[
@@ -776,11 +768,10 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
             if (_hiddenLibrariesExpanded) ..._focusKeysForLibraryRows(hiddenRows),
           ],
         ],
-        if (hasLiveTv) 'liveTv',
         if (hasExplore) _kExplore,
         _kSearch,
+        if (hasDashboard) _kDashboard,
       ],
-      if (_showDownloads) _kDownloads,
       _kSettings,
       if (_showFullscreenToggle) _kFullscreen,
     ];
@@ -880,10 +871,10 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
     final isCollapsed = !_shouldExpand;
     final effectiveCollapsedWidth = collapsedWidthForContext(context);
     final horizontalPadding = horizontalPaddingForContext(context, isCollapsed: isCollapsed);
-    final hasLiveTv = context.watch<MultiServerProvider>().hasLiveTv;
     // Nullable watch: rail tests (and any host without the profile session
     // scope) simply never show the Explore item.
     final hasExploreSource = context.watch<CatalogSourcesProvider?>()?.hasAnySource ?? false;
+    final hasDashboard = context.watch<MultiServerProvider?>()?.hasOwnedOnlinePlexServers ?? false;
     // Nullable watch: rail tests (and any host without the profile session
     // scope) simply never show the Now Playing item. TV-only — it is the
     // way back into the now-playing screen there; desktop already has the
@@ -924,18 +915,18 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
             visibleRows: visibleRows,
             hiddenRows: hiddenRows,
             hasHiddenLibraries: hiddenLibraries.isNotEmpty,
-            hasLiveTv: hasLiveTv,
             hasNowPlaying: nowPlayingTrack != null,
             hasExplore: hasExplore,
+            hasDashboard: hasDashboard,
           ),
         );
         final focusOrder = _buildFocusOrder(
           visibleRows,
           hiddenRows,
           hasHiddenLibraries: hiddenLibraries.isNotEmpty,
-          hasLiveTv: hasLiveTv,
           hasNowPlaying: nowPlayingTrack != null,
           hasExplore: hasExplore,
+          hasDashboard: hasDashboard,
           isCollapsed: isCollapsed,
         );
         _debugAssertUniqueFocusOrder(focusOrder);
@@ -1041,18 +1032,6 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
                                         isCollapsed: isCollapsed,
                                       ),
                                       const SizedBox(height: _itemGap),
-                                      if (context.watch<MultiServerProvider>().hasLiveTv) ...[
-                                        _buildNavItem(
-                                          icon: Symbols.live_tv_rounded,
-                                          selectedIcon: Symbols.live_tv_rounded,
-                                          label: Translations.of(context).navigation.liveTv,
-                                          isSelected: widget.selectedTab == NavigationTabId.liveTv,
-                                          onTap: () => widget.onDestinationSelected(NavigationTabId.liveTv),
-                                          focusNode: _focusTracker.get('liveTv'),
-                                          isCollapsed: isCollapsed,
-                                        ),
-                                        const SizedBox(height: _itemGap),
-                                      ],
                                       if (hasExplore) ...[
                                         _buildNavItem(
                                           icon: Symbols.explore_rounded,
@@ -1075,20 +1054,18 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
                                         isCollapsed: isCollapsed,
                                       ),
                                       const SizedBox(height: _itemGap),
-                                    ],
-                                    // Downloads (hidden on Apple TV — no user
-                                    // file storage)
-                                    if (_showDownloads) ...[
-                                      _buildNavItem(
-                                        icon: Symbols.download_rounded,
-                                        selectedIcon: Symbols.download_rounded,
-                                        label: Translations.of(context).navigation.downloads,
-                                        isSelected: widget.selectedTab == NavigationTabId.downloads,
-                                        onTap: () => widget.onDestinationSelected(NavigationTabId.downloads),
-                                        focusNode: _focusTracker.get(_kDownloads),
-                                        isCollapsed: isCollapsed,
-                                      ),
-                                      const SizedBox(height: _itemGap),
+                                      if (hasDashboard) ...[
+                                        _buildNavItem(
+                                          icon: Symbols.monitoring_rounded,
+                                          selectedIcon: Symbols.monitoring_rounded,
+                                          label: 'Dashboard',
+                                          isSelected: widget.selectedTab == NavigationTabId.dashboard,
+                                          onTap: () => widget.onDestinationSelected(NavigationTabId.dashboard),
+                                          focusNode: _focusTracker.get(_kDashboard),
+                                          isCollapsed: isCollapsed,
+                                        ),
+                                        const SizedBox(height: _itemGap),
+                                      ],
                                     ],
                                     _buildNavItem(
                                       icon: Symbols.settings_rounded,

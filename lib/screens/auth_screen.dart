@@ -7,6 +7,7 @@ import '../connection/connection_registry.dart';
 import '../connection/plex_account_setup.dart';
 import '../database/app_database.dart';
 import '../mixins/controller_disposer_mixin.dart';
+import '../navigation/profile_session_screen.dart';
 import '../profiles/active_profile_binder.dart';
 import '../profiles/active_profile_provider.dart';
 import '../profiles/plex_home_service.dart';
@@ -20,19 +21,16 @@ import '../providers/account_preferences_controller.dart';
 import '../i18n/strings.g.dart';
 import '../utils/app_logger.dart';
 import '../utils/dialogs.dart';
+import '../utils/navigation_transitions.dart';
 import '../utils/platform_detector.dart';
 import '../focus/focusable_button.dart';
 import '../focus/focusable_text_field.dart';
 import '../focus/key_event_utils.dart';
 import '../media/media_backend.dart';
-import '../media/media_browser_dialect.dart';
-import '../navigation/profile_session_screen.dart';
-import '../utils/navigation_transitions.dart';
 import '../widgets/backend_badge.dart';
 import '../widgets/dialog_action_button.dart';
 import 'auth/plex_pin_auth_flow.dart';
 import 'profile/profile_switch_screen.dart';
-import 'settings/add_jellyfin_screen.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({
@@ -234,20 +232,6 @@ class _AuthScreenState extends State<AuthScreen> {
     _showDebugTokenDialog();
   }
 
-  Future<void> _connectToMediaBrowser(MediaBrowserDialect dialect) async {
-    if (!await _prepareDatabaseRecoveryForSignIn()) return;
-    if (!mounted) return;
-    final added = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(builder: (_) => AddJellyfinScreen(dialect: dialect)),
-    );
-    if (!mounted || added != true) return;
-    // The connection persisted and the manager registered the client; move
-    // straight to the main screen. [MainScreen] reads the active client
-    // from the server provider, so no client argument is needed here.
-    unawaited(Navigator.pushReplacement(context, fadeRoute(const ProfileSessionScreen())));
-  }
-
   void _showDebugTokenDialog() {
     unawaited(
       showScopedDialog<void>(
@@ -358,10 +342,6 @@ class _AuthScreenState extends State<AuthScreen> {
     final isAppleTV = PlatformDetector.isAppleTV();
     void startBrowserAfterRecovery() => unawaited(_startPlexAfterRecovery(startBrowser));
     void startQrAfterRecovery() => unawaited(_startPlexAfterRecovery(startQr));
-    const jellyfinDialect = MediaBrowserDialect.jellyfin;
-    const embyDialect = MediaBrowserDialect.emby;
-    void connectToJellyfin() => unawaited(_connectToMediaBrowser(jellyfinDialect));
-    void connectToEmby() => unawaited(_connectToMediaBrowser(embyDialect));
     return Column(
       mainAxisSize: .min,
       crossAxisAlignment: .stretch,
@@ -417,42 +397,6 @@ class _AuthScreenState extends State<AuthScreen> {
             ),
           ),
         ],
-        const SizedBox(height: 24),
-        Row(
-          children: [
-            Expanded(child: Divider(color: Theme.of(context).colorScheme.outlineVariant)),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                t.auth.or,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)),
-              ),
-            ),
-            Expanded(child: Divider(color: Theme.of(context).colorScheme.outlineVariant)),
-          ],
-        ),
-        const SizedBox(height: 12),
-        FocusableButton(
-          onPressed: connectToJellyfin,
-          child: OutlinedButton.icon(
-            onPressed: connectToJellyfin,
-            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
-            icon: const BackendBadge(backend: MediaBackend.jellyfin, size: 18),
-            label: Text(t.auth.connectToMediaBrowser(product: jellyfinDialect.productName)),
-          ),
-        ),
-        const SizedBox(height: 12),
-        FocusableButton(
-          onPressed: connectToEmby,
-          child: OutlinedButton.icon(
-            onPressed: connectToEmby,
-            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
-            icon: const BackendBadge(backend: MediaBackend.emby, size: 18),
-            label: Text(t.auth.connectToMediaBrowser(product: embyDialect.productName)),
-          ),
-        ),
         if (kDebugMode) ...[
           const SizedBox(height: 12),
           FocusableButton(

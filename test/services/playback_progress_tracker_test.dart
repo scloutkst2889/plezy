@@ -734,7 +734,7 @@ void main() {
       );
       final tracker = PlaybackProgressTracker(
         client: client,
-        metadata: testMediaItem(id: '42', backend: MediaBackend.jellyfin, kind: MediaKind.movie, serverId: 'srv'),
+        metadata: testMediaItem(id: '42', backend: MediaBackend.plex, kind: MediaKind.movie, serverId: 'srv'),
         player: player,
         isOffline: false,
         mediaInfo: mediaInfo,
@@ -772,7 +772,7 @@ void main() {
       );
       final tracker = PlaybackProgressTracker(
         client: client,
-        metadata: testMediaItem(id: '42', backend: MediaBackend.jellyfin, kind: MediaKind.movie, serverId: 'srv'),
+        metadata: testMediaItem(id: '42', backend: MediaBackend.plex, kind: MediaKind.movie, serverId: 'srv'),
         player: player,
         isOffline: false,
         mediaInfo: mediaInfo,
@@ -810,7 +810,7 @@ void main() {
       );
       final tracker = PlaybackProgressTracker(
         client: client,
-        metadata: testMediaItem(id: '42', backend: MediaBackend.jellyfin, kind: MediaKind.movie, serverId: 'srv'),
+        metadata: testMediaItem(id: '42', backend: MediaBackend.plex, kind: MediaKind.movie, serverId: 'srv'),
         player: player,
         isOffline: false,
         mediaInfo: mediaInfo,
@@ -2335,7 +2335,7 @@ void main() {
         client: client,
         metadata: testMediaItem(
           id: '42',
-          backend: MediaBackend.jellyfin,
+          backend: MediaBackend.plex,
           kind: MediaKind.movie,
           serverId: ServerId('srv'),
         ),
@@ -2360,7 +2360,7 @@ void main() {
         client: client,
         metadata: testMediaItem(
           id: '42',
-          backend: MediaBackend.jellyfin,
+          backend: MediaBackend.plex,
           kind: MediaKind.movie,
           serverId: ServerId('srv'),
         ),
@@ -2437,7 +2437,7 @@ void main() {
         client: client,
         metadata: testMediaItem(
           id: '42',
-          backend: MediaBackend.jellyfin,
+          backend: MediaBackend.plex,
           kind: MediaKind.movie,
           serverId: ServerId('srv'),
         ),

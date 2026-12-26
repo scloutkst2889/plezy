@@ -1,12 +1,10 @@
 import '../../database/app_database.dart';
-import '../../media/ids.dart';
 import '../../media/media_item.dart';
 import '../../media/media_server_client.dart';
 import '../../media/media_source_info.dart';
 import '../../services/cached_playback_metadata_service.dart';
 import '../../services/settings_service.dart';
 import '../../utils/app_logger.dart';
-import '../../utils/global_key_utils.dart';
 
 class VideoControlsPlaybackExtrasLoader {
   final MediaItem metadata;
@@ -90,16 +88,5 @@ class VideoControlsPlaybackExtrasLoader {
         '${markerTypes.isEmpty ? '' : ' ($markerTypes)'}';
   }
 
-  Future<String?> _resolveCacheServerId() async {
-    final serverId = metadata.serverId;
-    if (serverId == null) return null;
-    try {
-      final row = await (database.select(
-        database.downloadedMedia,
-      )..where((tbl) => tbl.globalKey.equals(buildGlobalKey(ServerId(serverId), metadata.id)))).getSingleOrNull();
-      return row?.clientScopeId ?? serverId;
-    } catch (_) {
-      return serverId;
-    }
-  }
+  Future<String?> _resolveCacheServerId() async => metadata.serverId;
 }

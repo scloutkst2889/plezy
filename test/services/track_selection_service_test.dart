@@ -29,19 +29,6 @@ AccountPreferences _profile({
   );
 }
 
-AccountPreferences _jellyfinProfile({
-  String? defaultAudioLanguage,
-  String? defaultSubtitleLanguage,
-  SubtitlePlaybackMode? subtitleMode,
-}) {
-  return AccountPreferences(
-    selectAudioByLanguage: true,
-    preferredAudioLanguage: defaultAudioLanguage,
-    preferredSubtitleLanguage: defaultSubtitleLanguage,
-    subtitlePlaybackMode: subtitleMode,
-  );
-}
-
 AudioTrack _audio(String id, {String? lang, String? title, String? codec, int? channels, bool isDefault = false}) =>
     AudioTrack(id: id, language: lang, title: title, codec: codec, channels: channels, isDefault: isDefault);
 
@@ -331,42 +318,6 @@ void main() {
       expect(result.track.language, 'fre');
     });
 
-    test('Jellyfin selected audio stream wins over DefaultAudioStreamIndex', () {
-      final tracks = [_audio('A', lang: 'eng'), _audio('B', lang: 'fre')];
-      final info = _info(
-        defaultAudioStreamIndex: 1,
-        audio: [
-          _plexAudio(1, index: 1, language: 'eng', languageCode: 'eng'),
-          _plexAudio(2, index: 2, language: 'fre', languageCode: 'fre', selected: true),
-        ],
-      );
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        info: info,
-      ).selectAudioTrack(tracks, null);
-      expect(result, isNotNull);
-      expect(result!.priority, TrackSelectionPriority.serverSelected);
-      expect(result.track.language, 'fre');
-    });
-
-    test('Jellyfin DefaultAudioStreamIndex selects audio when selected flag is missing', () {
-      final tracks = [_audio('A', lang: 'eng'), _audio('B', lang: 'fre')];
-      final info = _info(
-        defaultAudioStreamIndex: 2,
-        audio: [
-          _plexAudio(1, index: 1, language: 'eng', languageCode: 'eng'),
-          _plexAudio(2, index: 2, language: 'fre', languageCode: 'fre'),
-        ],
-      );
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        info: info,
-      ).selectAudioTrack(tracks, null);
-      expect(result, isNotNull);
-      expect(result!.priority, TrackSelectionPriority.serverSelected);
-      expect(result.track.language, 'fre');
-    });
-
     test('Priority 3: user profile when nothing higher matches', () {
       final tracks = [_audio('A', lang: 'eng'), _audio('B', lang: 'fre')];
       final profile = _profile(defaultAudioLanguage: 'eng');
@@ -601,23 +552,6 @@ void main() {
       );
     });
 
-    test('Jellyfin selected subtitle stream wins over DefaultSubtitleStreamIndex', () {
-      final tracks = [_sub('1', lang: 'eng'), _sub('2', lang: 'fre')];
-      final info = _info(
-        defaultSubtitleStreamIndex: 10,
-        subs: [
-          _plexSub(10, index: 10, language: 'eng', languageCode: 'eng'),
-          _plexSub(11, index: 11, language: 'fre', languageCode: 'fre', selected: true),
-        ],
-      );
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        info: info,
-      ).selectSubtitleTrack(tracks, null, null)!;
-      expect(result.priority, TrackSelectionPriority.serverSelected);
-      expect(result.track.language, 'fre');
-    });
-
     test('Priority 2: Plex media info has subs but none selected → off', () {
       // Server's explicit decision: there ARE subs but the user opted out.
       final tracks = [_sub('1', lang: 'eng'), _sub('2', lang: 'fre')];
@@ -632,42 +566,7 @@ void main() {
       expect(result.track.id, 'no');
     });
 
-    test('Jellyfin media info with subs but none selected falls through to default fallback', () {
-      final tracks = [_sub('1', lang: 'eng'), _sub('2', lang: 'fre', isDefault: true)];
-      final info = _info(
-        subs: [
-          _plexSub(10, language: 'eng'),
-          _plexSub(11, language: 'fre'),
-        ],
-      );
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        info: info,
-      ).selectSubtitleTrack(tracks, null, null)!;
-      expect(result.priority, TrackSelectionPriority.defaultTrack);
-      expect(result.track.id, '2');
-    });
-
-    test('Jellyfin DefaultSubtitleStreamIndex selects subtitle when selected flag is missing', () {
-      final tracks = [_sub('1', lang: 'eng'), _sub('2', lang: 'fre')];
-      final info = _info(
-        defaultSubtitleStreamIndex: 11,
-        subs: [
-          _plexSub(10, index: 10, language: 'eng', languageCode: 'eng'),
-          _plexSub(11, index: 11, language: 'fre', languageCode: 'fre'),
-        ],
-      );
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        info: info,
-      ).selectSubtitleTrack(tracks, null, null)!;
-      expect(result.priority, TrackSelectionPriority.serverSelected);
-      expect(result.track.language, 'fre');
-    });
-
-    group('Jellyfin direct play (issue #1696)', () {
-      // JellyfinClient strips sidecar identity from rows it did not fetch, so
-      // a direct-played embedded stream reaches selection as a plain row.
+    group('direct play embedded vs sidecar subtitles (#1696)', () {
       MediaSourceInfo directPlayInfo() => _info(
         defaultSubtitleStreamIndex: 3,
         subs: [
@@ -691,7 +590,7 @@ void main() {
 
       test('applies the server default instead of waiting for a sidecar', () {
         final result = _svc(
-          metadata: _meta(backend: MediaBackend.jellyfin),
+          metadata: _meta(backend: MediaBackend.plex),
           info: directPlayInfo(),
         ).selectSubtitleTrack(nativeTracks, null, null);
 
@@ -702,7 +601,7 @@ void main() {
       test('resolves a source preference carried over from the open', () {
         final result =
             _svc(
-              metadata: _meta(backend: MediaBackend.jellyfin),
+              metadata: _meta(backend: MediaBackend.plex),
               info: directPlayInfo(),
             ).selectSubtitleTrack(
               nativeTracks,
@@ -721,7 +620,7 @@ void main() {
         // the unresolvable preference must fall through, not defer forever.
         final result =
             _svc(
-              metadata: _meta(backend: MediaBackend.jellyfin),
+              metadata: _meta(backend: MediaBackend.plex),
               info: directPlayInfo(),
             ).selectSubtitleTrack(
               nativeTracks,
@@ -734,10 +633,6 @@ void main() {
       });
 
       test('waits for a server-selected sidecar even when another native track has arrived', () {
-        // Transcode: the selected row is delivered as a sidecar and has not
-        // attached yet, while a different sidecar already has. Committing that
-        // unrelated track would also mark the pass ready and retire the
-        // listener, so the real selection could never land.
         final info = _info(
           defaultSubtitleStreamIndex: 3,
           subs: [
@@ -747,7 +642,7 @@ void main() {
         );
         final arrivedTracks = [_sub('sw', lang: 'swe', codec: 'srt', isDefault: true, isExternal: true)];
         final service = _svc(
-          metadata: _meta(backend: MediaBackend.jellyfin),
+          metadata: _meta(backend: MediaBackend.plex),
           info: info,
         );
 
@@ -759,7 +654,7 @@ void main() {
           language: 'eng',
           codec: 'srt',
           isExternal: true,
-          uri: 'https://jf.example.com/Subtitles/3?api_key=tok',
+          uri: 'https://plex.example.com/Subtitles/3?X-Plex-Token=tok',
         );
         final resolved = service.selectSubtitleTrack([...arrivedTracks, selectedNative], null, null);
         expect(resolved?.priority, TrackSelectionPriority.serverSelected);
@@ -769,8 +664,6 @@ void main() {
 
     group('deadline resolution', () {
       test('waitForPendingSource: false resolves a source that never arrived', () {
-        // A sidecar-delivered catalog can never prove completeness, so this
-        // stays pending until the caller gives up on it.
         final info = _info(
           subs: [
             _plexSub(3, index: 3, languageCode: 'eng', codec: 'srt', key: '/Subtitles/3', selected: true),
@@ -779,7 +672,7 @@ void main() {
         );
         final nativeTracks = [_sub('1', lang: 'eng', codec: 'srt', isDefault: true)];
         final service = _svc(
-          metadata: _meta(backend: MediaBackend.jellyfin),
+          metadata: _meta(backend: MediaBackend.plex),
           info: info,
         );
         final preferred = SubtitlePreference.track(_sub('source:3', lang: 'eng', codec: 'srt'));
@@ -796,7 +689,7 @@ void main() {
           subs: [_plexSub(3, index: 3, languageCode: 'eng', codec: 'srt', key: '/Subtitles/3')],
         );
         final service = _svc(
-          metadata: _meta(backend: MediaBackend.jellyfin),
+          metadata: _meta(backend: MediaBackend.plex),
           info: info,
         );
 
@@ -806,33 +699,6 @@ void main() {
           SubtitleTrack.off.id,
         );
       });
-    });
-
-    test('Jellyfin explicit DefaultSubtitleStreamIndex=-1 forces subtitles off', () {
-      final tracks = [_sub('1', lang: 'eng', isDefault: true), _sub('2', lang: 'fre')];
-      final info = _info(
-        defaultSubtitleStreamIndex: -1,
-        subs: [
-          _plexSub(10, language: 'eng'),
-          _plexSub(11, language: 'fre'),
-        ],
-      );
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        info: info,
-      ).selectSubtitleTrack(tracks, null, null)!;
-      expect(result.priority, TrackSelectionPriority.serverSelected);
-      expect(result.track.id, 'no');
-    });
-
-    test('Jellyfin SubtitleMode.None forces subtitles off', () {
-      final tracks = [_sub('1', lang: 'eng', isDefault: true)];
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        profile: _jellyfinProfile(defaultSubtitleLanguage: 'eng', subtitleMode: SubtitlePlaybackMode.none),
-      ).selectSubtitleTrack(tracks, null, null)!;
-      expect(result.priority, TrackSelectionPriority.profile);
-      expect(result.track.id, 'no');
     });
 
     test('Plex account subtitle mode is not re-applied client-side; PMS already folded it into selected', () {
@@ -857,100 +723,6 @@ void main() {
         profile: always,
       ).selectSubtitleTrack([_sub('1', lang: 'eng')], null, null)!;
       expect(noDefault.priority, TrackSelectionPriority.off);
-    });
-
-    test('Jellyfin SubtitleMode.OnlyForced selects matching forced subtitle', () {
-      final tracks = [
-        _sub('1', lang: 'eng'),
-        _sub('2', lang: 'eng', isForced: true),
-        _sub('3', lang: 'jpn', isForced: true),
-      ];
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        profile: _jellyfinProfile(defaultSubtitleLanguage: 'eng', subtitleMode: SubtitlePlaybackMode.onlyForced),
-      ).selectSubtitleTrack(tracks, null, null)!;
-      expect(result.priority, TrackSelectionPriority.profile);
-      expect(result.track.id, '2');
-    });
-
-    test('Jellyfin SubtitleMode.OnlyForced honors a title-only forced subtitle (#1716)', () {
-      final tracks = [_sub('1', lang: 'eng'), _sub('2', lang: 'eng', title: 'English Forced')];
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        profile: _jellyfinProfile(defaultSubtitleLanguage: 'eng', subtitleMode: SubtitlePlaybackMode.onlyForced),
-      ).selectSubtitleTrack(tracks, null, null)!;
-      expect(result.priority, TrackSelectionPriority.profile);
-      expect(result.track.id, '2');
-    });
-
-    test('Jellyfin SubtitleMode.OnlyForced turns off when no forced subtitle exists', () {
-      final tracks = [_sub('1', lang: 'eng'), _sub('2', lang: 'jpn')];
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        profile: _jellyfinProfile(defaultSubtitleLanguage: 'eng', subtitleMode: SubtitlePlaybackMode.onlyForced),
-      ).selectSubtitleTrack(tracks, null, null)!;
-      expect(result.priority, TrackSelectionPriority.profile);
-      expect(result.track.id, 'no');
-    });
-
-    test('Jellyfin SubtitleMode.Always selects preferred subtitle language', () {
-      final tracks = [_sub('1', lang: 'jpn'), _sub('2', lang: 'eng')];
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        profile: _jellyfinProfile(defaultSubtitleLanguage: 'eng', subtitleMode: SubtitlePlaybackMode.always),
-      ).selectSubtitleTrack(tracks, null, null)!;
-      expect(result.priority, TrackSelectionPriority.profile);
-      expect(result.track.id, '2');
-    });
-
-    test('Jellyfin SubtitleMode.Always: est subtitle does not prefix-match preference es', () {
-      // Regression: same startsWith matcher served subtitles, so an `est`
-      // row ahead of `spa` hijacked a Spanish (`es`) subtitle preference.
-      final tracks = [_sub('1', lang: 'est'), _sub('2', lang: 'spa')];
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        profile: _jellyfinProfile(defaultSubtitleLanguage: 'es', subtitleMode: SubtitlePlaybackMode.always),
-      ).selectSubtitleTrack(tracks, null, null)!;
-      expect(result.priority, TrackSelectionPriority.profile);
-      expect(result.track.id, '2');
-    });
-
-    test('Jellyfin SubtitleMode.Always falls back to default then first subtitle', () {
-      final tracks = [_sub('1', lang: 'jpn'), _sub('2', lang: 'fre', isDefault: true)];
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        profile: _jellyfinProfile(defaultSubtitleLanguage: 'eng', subtitleMode: SubtitlePlaybackMode.always),
-      ).selectSubtitleTrack(tracks, null, null)!;
-      expect(result.priority, TrackSelectionPriority.profile);
-      expect(result.track.id, '2');
-    });
-
-    test('Jellyfin SubtitleMode.Smart uses forced subtitle when audio matches preferred language', () {
-      final tracks = [_sub('1', lang: 'eng'), _sub('2', lang: 'eng', isForced: true)];
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        profile: _jellyfinProfile(
-          defaultAudioLanguage: 'eng',
-          defaultSubtitleLanguage: 'eng',
-          subtitleMode: SubtitlePlaybackMode.smart,
-        ),
-      ).selectSubtitleTrack(tracks, null, _audio('A', lang: 'eng'))!;
-      expect(result.priority, TrackSelectionPriority.profile);
-      expect(result.track.id, '2');
-    });
-
-    test('Jellyfin SubtitleMode.Smart uses preferred subtitle when audio differs', () {
-      final tracks = [_sub('1', lang: 'jpn'), _sub('2', lang: 'eng')];
-      final result = _svc(
-        metadata: _meta(backend: MediaBackend.jellyfin),
-        profile: _jellyfinProfile(
-          defaultAudioLanguage: 'eng',
-          defaultSubtitleLanguage: 'eng',
-          subtitleMode: SubtitlePlaybackMode.smart,
-        ),
-      ).selectSubtitleTrack(tracks, null, _audio('A', lang: 'jpn'))!;
-      expect(result.priority, TrackSelectionPriority.profile);
-      expect(result.track.id, '2');
     });
 
     test('Priority 3: default-flagged track when no Plex info', () {

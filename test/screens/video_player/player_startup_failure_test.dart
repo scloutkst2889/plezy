@@ -17,11 +17,9 @@ import 'package:plezy/models/transcode_quality_preset.dart';
 import 'package:plezy/mpv/models.dart';
 import 'package:plezy/mpv/player/player_base.dart';
 import 'package:plezy/providers/account_preferences_controller.dart';
-import 'package:plezy/providers/companion_remote_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/screens/video_player_screen.dart';
-import 'package:plezy/services/download_storage_service.dart';
 import 'package:plezy/services/offline_watch_sync_service.dart';
 import 'package:plezy/services/playback_coordinator.dart';
 import 'package:plezy/services/playback_initialization_types.dart';
@@ -57,14 +55,11 @@ void main() {
     // Forces the Linux video plane, which is the only thing that lets a
     // headless test reach `initialize` and therefore the start flow at all.
     await installHdrStartupHarness();
-    DownloadStorageService.resetForTesting();
-    await DownloadStorageService.instance.initialize(SettingsService.instance);
     db = AppDatabase.forTesting(NativeDatabase.memory());
   });
 
   tearDown(() async {
     await db.close();
-    DownloadStorageService.resetForTesting();
     SettingsService.resetForTesting();
     PathProviderPlatform.instance = previousPathProvider;
     if (await tmpRoot.exists()) {
@@ -132,7 +127,6 @@ void main() {
               ChangeNotifierProvider<MultiServerProvider>.value(value: multi.provider),
               ChangeNotifierProvider<OfflineWatchSyncService>.value(value: offlineWatch),
               ChangeNotifierProvider<AccountPreferencesController>.value(value: accountPreferences),
-              ChangeNotifierProvider(create: (_) => CompanionRemoteProvider()),
               ChangeNotifierProvider(create: (_) => WatchTogetherProvider()),
               Provider<AppDatabase>.value(value: db),
             ],
@@ -143,7 +137,7 @@ void main() {
                   id: 'movie-fatal-start',
                   serverId: 'srv-1',
                   title: 'Fatal start',
-                  backend: MediaBackend.jellyfin,
+                  backend: MediaBackend.plex,
                 ),
                 // Non-null so startup skips the OfflineModeProvider lookup.
                 selectedQualityPreset: TranscodeQualityPreset.original,
@@ -193,9 +187,9 @@ class _FailingStreamClient with PlaybackReportRecorder implements MediaServerCli
   @override
   String get serverName => 'Server';
   @override
-  MediaBackend get backend => MediaBackend.jellyfin;
+  MediaBackend get backend => MediaBackend.plex;
   @override
-  ServerCapabilities get capabilities => ServerCapabilities.jellyfin;
+  ServerCapabilities get capabilities => ServerCapabilities.plex;
   @override
   double get watchedThreshold => 0.9;
   @override

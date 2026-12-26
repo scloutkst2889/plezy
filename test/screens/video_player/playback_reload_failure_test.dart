@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
@@ -7,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openwatchparty/openwatchparty.dart' as owp;
-import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/i18n/strings.g.dart';
 import 'package:plezy/media/ids.dart';
@@ -16,15 +14,11 @@ import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/play_queue.dart';
 import 'package:plezy/media/server_capabilities.dart';
 import 'package:plezy/models/transcode_quality_preset.dart';
-import 'package:plezy/models/livetv_channel.dart';
 import 'package:plezy/mpv/mpv.dart';
 import 'package:plezy/providers/account_preferences_controller.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
-import 'package:plezy/providers/companion_remote_provider.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/screens/video_player_screen.dart';
-import 'package:plezy/screens/video_player/live_tv_session_args.dart';
-import 'package:plezy/services/download_storage_service.dart';
 import 'package:plezy/services/episode_navigation_service.dart';
 import 'package:plezy/services/offline_watch_sync_service.dart';
 import 'package:plezy/services/pip_service.dart';
@@ -43,7 +37,6 @@ import 'package:plezy/watch_together/providers/watch_together_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../../test_helpers/fake_owp_relay.dart';
-import '../../test_helpers/io_fakes.dart';
 import '../../test_helpers/media_items.dart';
 import '../../test_helpers/mock_player_channels.dart';
 import '../../test_helpers/multi_server_fixtures.dart';
@@ -58,30 +51,18 @@ import '../../test_helpers/watch_together_fakes.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  late Directory tmpRoot;
-  late PathProviderPlatform previousPathProvider;
   late AppDatabase db;
 
   setUp(() async {
     resetSharedPreferencesForTest();
     SettingsService.resetForTesting();
-    DownloadStorageService.resetForTesting();
     await SettingsService.getInstance();
-    tmpRoot = await Directory.systemTemp.createTemp('playback_reload_failure_test_');
-    previousPathProvider = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = FakePathProvider(tmpRoot);
-    await DownloadStorageService.instance.initialize(SettingsService.instance);
     db = AppDatabase.forTesting(NativeDatabase.memory());
   });
 
   tearDown(() async {
     await db.close();
-    DownloadStorageService.resetForTesting();
     SettingsService.resetForTesting();
-    PathProviderPlatform.instance = previousPathProvider;
-    if (await tmpRoot.exists()) {
-      await tmpRoot.delete(recursive: true);
-    }
   });
 
   /// This user hosts a room on an in-process relay where everyone controls;
@@ -126,13 +107,13 @@ void main() {
           id: 'movie-prior',
           serverId: 'srv-1',
           title: 'Prior movie',
-          backend: MediaBackend.jellyfin,
+          backend: MediaBackend.plex,
         );
         final targetItem = testMediaItem(
           id: 'movie-next',
           serverId: 'srv-1',
           title: 'Next movie',
-          backend: MediaBackend.jellyfin,
+          backend: MediaBackend.plex,
         );
 
         final client = _ReloadClient();
@@ -465,8 +446,6 @@ void main() {
           expect(watchTogether.isFollowing, isTrue);
           expect(relay.sent('setMedia'), hasLength(1));
           final continuesRoom = target == 'same room' || target == 'download';
-          // Only Live TV stays out of the room.
-          final live = !continuesRoom;
           final successorKey = GlobalKey<VideoPlayerScreenState>();
           final successorPlayer = _ExitPlayer();
           if (target == 'superseded before build') {
@@ -484,14 +463,9 @@ void main() {
               joinsWatchTogether: continuesRoom,
               builder: (_) => VideoPlayerScreen(
                 key: successorKey,
-                metadata: testMediaItem(id: 'successor', serverId: 'srv-1', backend: MediaBackend.jellyfin),
+                metadata: testMediaItem(id: 'successor', serverId: 'srv-1', backend: MediaBackend.plex),
                 isOffline: target == 'download',
                 selectedQualityPreset: TranscodeQualityPreset.original,
-                live: live
-                    ? LiveTvSessionArgs(
-                        channel: LiveTvChannel(key: 'channel', serverId: 'srv-1'),
-                      )
-                    : null,
               ),
             ).push(screen.navigator.currentState!),
           );
@@ -690,7 +664,7 @@ void main() {
       accountPreferences.dispose();
     });
     final key = GlobalKey<VideoPlayerScreenState>();
-    final item = testMediaItem(id: 'movie-prior', serverId: 'srv-1', backend: MediaBackend.jellyfin);
+    final item = testMediaItem(id: 'movie-prior', serverId: 'srv-1', backend: MediaBackend.plex);
     await tester.pumpWidget(
       MultiProvider(
         providers: [
@@ -700,7 +674,6 @@ void main() {
           ChangeNotifierProvider<AccountPreferencesController>.value(value: accountPreferences),
           ChangeNotifierProvider<WatchTogetherProvider>.value(value: watchTogether ?? WatchTogetherProvider()),
           Provider<AppDatabase>.value(value: db),
-          ChangeNotifierProvider(create: (_) => CompanionRemoteProvider()),
         ],
         child: MaterialApp(
           home: VideoPlayerScreen(
@@ -743,7 +716,7 @@ void main() {
             id: 'next',
             title: 'Next episode',
             serverId: 'srv-1',
-            backend: MediaBackend.jellyfin,
+            backend: MediaBackend.plex,
           );
           Provider.of<PlaybackStateProvider>(
             screen.key.currentContext!,
@@ -825,7 +798,7 @@ void main() {
           id: 'next',
           title: 'Next episode',
           serverId: 'srv-1',
-          backend: MediaBackend.jellyfin,
+          backend: MediaBackend.plex,
         );
         Provider.of<PlaybackStateProvider>(
           screen.key.currentContext!,
@@ -883,7 +856,7 @@ void main() {
             final state = screen.key.currentState!;
             state.debugCommitAdjacentEpisodesForTesting(
               AdjacentEpisodes(
-                next: testMediaItem(id: 'exit-next', serverId: 'srv-1', backend: MediaBackend.jellyfin),
+                next: testMediaItem(id: 'exit-next', serverId: 'srv-1', backend: MediaBackend.plex),
                 nextStatus: QueueNavigationStatus.found,
                 previousStatus: QueueNavigationStatus.boundary,
               ),
@@ -928,7 +901,7 @@ void main() {
           final state = screen.key.currentState!;
           state.debugCommitAdjacentEpisodesForTesting(
             AdjacentEpisodes(
-              next: testMediaItem(id: 'pip-next', serverId: 'srv-1', backend: MediaBackend.jellyfin),
+              next: testMediaItem(id: 'pip-next', serverId: 'srv-1', backend: MediaBackend.plex),
               nextStatus: QueueNavigationStatus.found,
               previousStatus: QueueNavigationStatus.boundary,
             ),
@@ -1190,7 +1163,6 @@ void main() {
                 ChangeNotifierProvider<OfflineWatchSyncService>.value(value: offlineWatch),
                 ChangeNotifierProvider<AccountPreferencesController>.value(value: accountPreferences),
                 Provider<AppDatabase>.value(value: db),
-                ChangeNotifierProvider(create: (_) => CompanionRemoteProvider()),
               ],
               child: MaterialApp(
                 home: VideoPlayerScreen(
@@ -1310,9 +1282,9 @@ class _ReloadClient with PlaybackReportRecorder implements MediaServerClient {
   @override
   String get serverName => 'Server';
   @override
-  MediaBackend get backend => MediaBackend.jellyfin;
+  MediaBackend get backend => MediaBackend.plex;
   @override
-  ServerCapabilities get capabilities => ServerCapabilities.jellyfin;
+  ServerCapabilities get capabilities => ServerCapabilities.plex;
   @override
   double get watchedThreshold => 0.9;
   @override
@@ -1444,7 +1416,7 @@ _pushExitScreen(
       joinsWatchTogether: true,
       builder: (_) => VideoPlayerScreen(
         key: key,
-        metadata: testMediaItem(id: 'exit-original', serverId: 'srv-1', backend: MediaBackend.jellyfin),
+        metadata: testMediaItem(id: 'exit-original', serverId: 'srv-1', backend: MediaBackend.plex),
         selectedQualityPreset: TranscodeQualityPreset.original,
       ),
     ).push(navigator.currentState!),
@@ -1454,7 +1426,7 @@ _pushExitScreen(
   if (watchTogether == null) {
     var committed = false;
     final reload = key.currentState!
-        .navigateToQueueItem(testMediaItem(id: 'exit-committed', serverId: 'srv-1', backend: MediaBackend.jellyfin))
+        .navigateToQueueItem(testMediaItem(id: 'exit-committed', serverId: 'srv-1', backend: MediaBackend.plex))
         .whenComplete(() => committed = true);
     await pumpUntil(tester, () => committed);
     await reload;

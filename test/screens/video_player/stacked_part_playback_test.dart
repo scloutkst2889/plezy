@@ -21,7 +21,6 @@ import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/offline_mode_provider.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/screens/video_player_screen.dart';
-import 'package:plezy/services/download_storage_service.dart';
 import 'package:plezy/services/music/music_playback_service.dart';
 import 'package:plezy/services/offline_watch_sync_service.dart';
 import 'package:plezy/services/playback_coordinator.dart';
@@ -55,18 +54,15 @@ void main() {
   setUp(() async {
     resetSharedPreferencesForTest();
     SettingsService.resetForTesting();
-    DownloadStorageService.resetForTesting();
     await SettingsService.getInstance();
     tmpRoot = await Directory.systemTemp.createTemp('stacked_part_playback_test_');
     previousPathProvider = PathProviderPlatform.instance;
     PathProviderPlatform.instance = FakePathProvider(tmpRoot);
-    await DownloadStorageService.instance.initialize(SettingsService.instance);
     db = AppDatabase.forTesting(NativeDatabase.memory());
   });
 
   tearDown(() async {
     await db.close();
-    DownloadStorageService.resetForTesting();
     SettingsService.resetForTesting();
     PathProviderPlatform.instance = previousPathProvider;
     if (await tmpRoot.exists()) {
@@ -222,7 +218,7 @@ Future<GlobalKey<VideoPlayerScreenState>> _pushScreen(
         metadata: testMediaItem(
           id: 'stacked',
           serverId: 'srv-1',
-          backend: MediaBackend.jellyfin,
+          backend: MediaBackend.plex,
           durationMs: const Duration(minutes: 90).inMilliseconds,
         ),
         selectedQualityPreset: TranscodeQualityPreset.original,
@@ -333,9 +329,9 @@ class _StackedClient with PlaybackReportRecorder implements MediaServerClient {
   @override
   String get serverName => 'Server';
   @override
-  MediaBackend get backend => MediaBackend.jellyfin;
+  MediaBackend get backend => MediaBackend.plex;
   @override
-  ServerCapabilities get capabilities => ServerCapabilities.jellyfin;
+  ServerCapabilities get capabilities => ServerCapabilities.plex;
   @override
   double get watchedThreshold => 0.9;
   @override

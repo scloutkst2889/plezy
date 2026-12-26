@@ -12,22 +12,15 @@ import '../../i18n/strings.g.dart';
 import '../../media/ids.dart';
 import '../../media/media_item.dart';
 import '../../mixins/grid_focus_node_mixin.dart';
-import '../../models/download_models.dart';
-import '../../providers/download_provider.dart';
 import '../../services/music/music_playback_service.dart';
 import '../../theme/mono_tokens.dart';
-import '../../utils/app_logger.dart';
-import '../../utils/dialogs.dart';
 import '../../utils/formatters.dart';
 import '../../utils/media_image_helper.dart';
 import '../../utils/music_navigation.dart';
-import '../../utils/platform_detector.dart';
 import '../../utils/provider_extensions.dart';
 import '../../utils/snackbar_helper.dart';
 import '../../widgets/app_icon.dart';
-import '../../widgets/background_download_warning_banner.dart';
 import '../../widgets/desktop_app_bar.dart';
-import '../../widgets/download_status_icon.dart';
 import '../../widgets/media_context_menu.dart';
 import '../../widgets/music/mini_player.dart';
 import '../../widgets/music/music_detail_header.dart';
@@ -36,7 +29,6 @@ import '../../widgets/music/track_row.dart';
 import '../../widgets/optimized_media_image.dart';
 import '../base_media_list_detail_screen.dart';
 import '../focusable_detail_screen_mixin.dart';
-import '../../utils/error_message_utils.dart';
 
 /// Detail screen for a music album: square cover header, Play/Shuffle/
 /// Instant Mix action row, and the track list rendered as grouped
@@ -88,9 +80,7 @@ class _AlbumDetailScreenState extends BaseMediaListDetailScreen<AlbumDetailScree
   bool get hasItems => items.isNotEmpty;
 
   @override
-  Future<List<MediaItem>> fetchItems() => widget.isOffline
-      ? Future.value(context.read<DownloadProvider>().getDownloadedTracksForAlbum(widget.album.globalKey))
-      : mediaClient.fetchAlbumTracks(widget.album.id);
+  Future<List<MediaItem>> fetchItems() => mediaClient.fetchAlbumTracks(widget.album.id);
 
   @override
   Future<void> loadItems() async {
@@ -158,100 +148,6 @@ class _AlbumDetailScreenState extends BaseMediaListDetailScreen<AlbumDetailScree
     );
   }
 
-  /// Queue the album (expands to its tracks) or, when fully downloaded,
-  /// offer deletion. Queued/downloading states are inert — the button just
-  /// reflects progress.
-  Future<void> _handleDownloadPressed() async {
-    final downloadProvider = context.read<DownloadProvider>();
-    final globalKey = widget.album.globalKey;
-    final progress = downloadProvider.getProgress(globalKey);
-
-    if (downloadProvider.isQueueing(globalKey) ||
-        progress?.status == DownloadStatus.queued ||
-        progress?.status == DownloadStatus.downloading) {
-      return;
-    }
-
-    if (downloadProvider.isDownloaded(globalKey)) {
-      final confirmed = await showDeleteConfirmation(
-        context,
-        title: t.downloads.deleteDownload,
-        message: t.downloads.deleteConfirm(title: widget.album.displayTitle),
-      );
-      if (!confirmed || !mounted) return;
-      await downloadProvider.deleteDownload(globalKey);
-      if (mounted) showSuccessSnackBar(context, t.downloads.downloadDeleted);
-      return;
-    }
-
-    if (!await confirmBackgroundDownloadRestrictions(context) || !mounted) return;
-
-    // Not downloaded (or partial/failed): queue the album — already-active
-    // tracks are skipped inside the provider, so this also fills gaps.
-    try {
-      final count = await downloadProvider.queueDownload(widget.album, mediaClient);
-      if (!mounted) return;
-      showSuccessSnackBar(context, count > 1 ? t.downloads.tracksQueued(count: count) : t.downloads.downloadQueued);
-    } on CellularDownloadBlockedException {
-      if (mounted) showErrorSnackBar(context, t.settings.cellularDownloadBlocked);
-    } catch (e) {
-      appLogger.e('Failed to queue album download', error: e);
-      if (mounted) showErrorSnackBar(context, t.messages.errorLoading(error: localizedErrorReason(e)));
-    }
-  }
-
-  /// Album download button — mirrors the media-detail download action's
-  /// states in compact form. Hidden on Apple TV (no user-accessible storage)
-  /// and when no [DownloadProvider] is in scope.
-  FocusableAction? _downloadAction() {
-    if (PlatformDetector.isAppleTV()) return null;
-    if (widget.album.serverId == null || context.read<DownloadProvider?>() == null) return null;
-
-    return FocusableAction(
-      debugLabel: 'album_download',
-      onPressed: () => unawaited(_handleDownloadPressed()),
-      builder: (context, state) => Consumer<DownloadProvider>(
-        builder: (context, downloadProvider, _) {
-          final globalKey = widget.album.globalKey;
-          final progress = downloadProvider.getProgress(globalKey);
-          final isQueueing = downloadProvider.isQueueing(globalKey);
-          final status = progress?.status;
-
-          final Widget icon;
-          final String tooltip;
-          if (isQueueing) {
-            icon = const DownloadQueueingSpinner(size: 20);
-            tooltip = t.downloads.downloadingTooltip;
-          } else if (status == DownloadStatus.queued) {
-            icon = const AppIcon(Symbols.schedule_rounded, fill: 1);
-            tooltip = t.downloads.queuedTooltip;
-          } else if (status == DownloadStatus.downloading) {
-            icon = DownloadStatusIcon(
-              status: DownloadStatus.downloading,
-              size: 20,
-              progress: progress?.progressPercent,
-            );
-            tooltip = t.downloads.downloadingTooltip;
-          } else if (status == DownloadStatus.completed) {
-            icon = const AppIcon(Symbols.download_done_rounded, fill: 1);
-            tooltip = t.downloads.deleteDownload;
-          } else if (status == DownloadStatus.partial) {
-            icon = const AppIcon(Symbols.downloading_rounded, fill: 1);
-            tooltip = t.downloads.partialDownloadClickToComplete;
-          } else {
-            icon = const AppIcon(Symbols.download_rounded, fill: 1);
-            tooltip = t.downloads.downloadNow;
-          }
-
-          return Container(
-            decoration: FocusTheme.focusBackgroundDecoration(context, isFocused: state.showFocus, borderRadius: 20),
-            child: IconButton(icon: icon, tooltip: tooltip, onPressed: () => unawaited(_handleDownloadPressed())),
-          );
-        },
-      ),
-    );
-  }
-
   @override
   List<FocusableAction> getAppBarActions() {
     final client = context.tryGetMediaClientWithFallback(serverIdOrNull(widget.album.serverId));
@@ -261,7 +157,7 @@ class _AlbumDetailScreenState extends BaseMediaListDetailScreen<AlbumDetailScree
       onInstantMix: (client?.capabilities.instantMix ?? false)
           ? () => unawaited(playInstantMix(context, widget.album))
           : null,
-      download: _downloadAction(),
+      download: null,
       trailing: _overflowAction(),
     );
   }

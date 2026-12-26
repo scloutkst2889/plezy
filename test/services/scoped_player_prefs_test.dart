@@ -104,7 +104,7 @@ void main() {
 
     test('an item without a library falls back to the global pref', () async {
       // Jellyfin/Emby downloads never get a library stamped.
-      final offline = testMediaItem(backend: MediaBackend.jellyfin, id: 'ep-1', serverId: 'server-a');
+      final offline = testMediaItem(backend: MediaBackend.plex, id: 'ep-1', serverId: 'server-a');
       await ScopedPlayerPrefs.write(ScopedPlayerPrefs.shaderPreset, offline, 'nvscaler');
 
       expect(settings.read(SettingsService.globalShaderPreset), 'nvscaler');

@@ -3,8 +3,6 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
-import 'package:provider/provider.dart';
-import '../media/ids.dart';
 import '../focus/focusable_action_bar.dart';
 import '../media/library_query.dart';
 import '../media/media_item.dart';
@@ -12,15 +10,11 @@ import '../mixins/deletion_aware.dart';
 import '../mixins/paginated_item_loader.dart';
 import '../mixins/standard_paginated_view.dart';
 import '../services/device_performance.dart';
-import '../providers/download_provider.dart';
 import '../theme/mono_tokens.dart';
 import '../utils/app_logger.dart';
-import '../utils/content_utils.dart';
 import '../utils/deletion_notifier.dart';
 import '../utils/dialogs.dart';
 import '../utils/error_message_utils.dart';
-import '../utils/download_utils.dart';
-import '../utils/downloads_folder_actions.dart';
 import '../utils/desktop_window_padding.dart';
 import '../utils/layout_constants.dart';
 import '../utils/media_image_helper.dart';
@@ -36,7 +30,6 @@ import '../i18n/strings.g.dart';
 import 'base_media_list_detail_screen.dart';
 import 'focusable_detail_screen_mixin.dart';
 import '../mixins/grid_focus_node_mixin.dart';
-import '../services/playlist_items_loader.dart';
 
 /// Screen to display the contents of a collection.
 ///
@@ -114,10 +107,6 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
 
   @override
   Future<LibraryPage<MediaItem>> fetchPage(int start, int size, AbortController? abort) async {
-    if (widget.isOffline) {
-      final items = context.read<DownloadProvider>().downloadedCollectionItems(widget.collection.globalKey);
-      return LibraryPage(items: items.skip(start).take(size).toList(), totalCount: items.length, offset: start);
-    }
     return mediaClient.fetchCollectionPage(
       widget.collection.id,
       start: start,
@@ -143,27 +132,12 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
 
   @override
   List<FocusableAction> getAppBarActions() {
-    if (widget.isOffline) return _downloadsFolderActions();
-    final ruleKey = syncRuleKey;
-    // Select the specific bool we care about so unrelated DownloadProvider
-    // ticks (e.g. active download progress) don't rebuild the action row.
-    final hasRule = context.select<DownloadProvider, bool>((p) => p.hasSyncRule(ruleKey));
-
+    if (widget.isOffline) return const [];
     return [
       if (hasItems) ...[
         FocusableAction(icon: Symbols.play_arrow_rounded, tooltip: t.common.play, onPressed: playItems),
         FocusableAction(icon: Symbols.shuffle_rounded, tooltip: t.common.shuffle, onPressed: shufflePlayItems),
       ],
-      // Emptiness is handled inside [_downloadCollection], so the download
-      // entry stays visible for empty collections.
-      ...buildSyncRuleActions(
-        context,
-        ruleKey: ruleKey,
-        displayTitle: widget.collection.displayTitle,
-        hasRule: hasRule,
-        showDownload: true,
-        onDownload: _downloadCollection,
-      ),
       FocusableAction(
         icon: Symbols.delete_rounded,
         tooltip: t.common.delete,
@@ -171,62 +145,6 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
         iconColor: Colors.red,
       ),
     ];
-  }
-
-  /// The offline header actions: mark the downloaded titles watched or
-  /// unwatched, and delete them.
-  List<FocusableAction> _downloadsFolderActions() {
-    final folderKey = widget.collection.globalKey;
-    final allWatched = context.select<DownloadProvider, bool>(
-      (provider) => provider.downloadedCollectionItems(folderKey).every((item) => item.isWatched),
-    );
-    return [
-      if (hasItems)
-        FocusableAction(
-          icon: allWatched ? Symbols.remove_circle_outline_rounded : Symbols.check_circle_outline_rounded,
-          tooltip: allWatched ? t.mediaMenu.markAsUnwatched : t.mediaMenu.markAsWatched,
-          onPressed: () => setDownloadsFolderWatched(context, widget.collection, watched: !allWatched),
-        ),
-      FocusableAction(
-        icon: Symbols.delete_rounded,
-        tooltip: t.downloads.deleteCollectionDownloads,
-        onPressed: _deleteDownloads,
-        iconColor: Colors.red,
-      ),
-    ];
-  }
-
-  Future<void> _deleteDownloads() async {
-    final deleted = await deleteDownloadsFolder(context, widget.collection);
-    if (deleted && mounted) Navigator.pop(context);
-  }
-
-  /// The downloaded copy of [artworkPath] in offline mode, else null.
-  String? _offlineArtworkPath(String? artworkPath) {
-    final serverId = serverIdOrNull(widget.collection.serverId);
-    if (!widget.isOffline || serverId == null) return null;
-    return context.read<DownloadProvider>().getArtworkLocalPath(serverId, artworkPath);
-  }
-
-  Future<void> _downloadCollection() async {
-    if (!hasItems) {
-      showErrorSnackBar(context, t.collections.empty);
-      return;
-    }
-
-    await fetchAndQueueListDownload(
-      context,
-      client: mediaClient,
-      downloadProvider: context.read<DownloadProvider>(),
-      fetchItems: () => fetchAllCollectionItemsPaged(
-        mediaClient,
-        widget.collection.id,
-        libraryId: widget.collection.libraryId,
-        libraryTitle: widget.collection.libraryTitle,
-      ),
-      rootMetadata: widget.collection,
-      targetType: ContentTypes.collection,
-    );
   }
 
   Future<void> _deleteCollection() async {
@@ -286,7 +204,6 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
       child: OptimizedMediaImage(
         client: widget.isOffline ? null : mediaClient,
         imagePath: widget.collection.thumbPath,
-        localFilePath: _offlineArtworkPath(widget.collection.thumbPath),
         imageType: square ? ImageType.square : ImageType.poster,
         width: square ? height : height * 2 / 3,
         height: height,
@@ -407,7 +324,6 @@ class _CollectionDetailScreenState extends BaseMediaListDetailScreen<CollectionD
             imagePaths: usePoster ? paths : widget.collection.heroRotationPaths(containerAspectRatio: containerAspect),
             fallbackImagePaths: paths,
             client: widget.isOffline ? null : mediaClient,
-            localArtworkPathResolver: widget.isOffline ? _offlineArtworkPath : null,
             allowNetwork: !widget.isOffline,
             width: size.width,
             height: height,

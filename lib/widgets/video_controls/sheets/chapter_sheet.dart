@@ -8,7 +8,6 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../../i18n/strings.g.dart';
 import '../../../media/media_server_client.dart';
 import '../../../mpv/mpv.dart';
-import '../../../services/download_storage_service.dart';
 import '../../../media/media_source_info.dart';
 import '../../../theme/mono_tokens.dart';
 import '../../../utils/formatters.dart';
@@ -123,10 +122,6 @@ class _ChapterSheetState extends State<ChapterSheet> {
               final chapter = widget.chapters[index];
               final isCurrentChapter = currentChapterIndex == index;
 
-              final localThumbPath = widget.serverId != null && chapter.thumb != null
-                  ? DownloadStorageService.instance.getArtworkPathSync(ServerId(widget.serverId!), chapter.thumb!)
-                  : null;
-
               return FocusableListTile(
                 key: index == 0 ? _initialScroll.firstItemKey : null,
                 leading: chapter.thumb != null
@@ -136,7 +131,6 @@ class _ChapterSheetState extends State<ChapterSheet> {
                         thumbnail: OptimizedMediaImage.thumb(
                           client: _tryGetClientForChapters(context),
                           imagePath: chapter.thumb,
-                          localFilePath: localThumbPath,
                           width: 60,
                           height: 34,
                           fit: BoxFit.cover,

@@ -19,12 +19,10 @@ import '../../focus/dpad_navigator.dart';
 import '../../focus/dpad_select_long_press_controller.dart';
 import '../../focus/input_mode_tracker.dart';
 import '../../focus/key_event_utils.dart';
-import 'package:provider/provider.dart';
 import 'playlist_item_card.dart';
 import '../../i18n/strings.g.dart';
-import '../../providers/download_provider.dart';
 import '../../utils/platform_detector.dart';
-import '../../utils/download_utils.dart';
+import '../../utils/playlist_actions.dart';
 import '../../utils/scroll_utils.dart';
 import '../../utils/snackbar_helper.dart';
 import '../../widgets/listenable_selector.dart';
@@ -101,31 +99,11 @@ class _PlaylistDetailScreenState extends BaseMediaListDetailScreen<PlaylistDetai
 
   @override
   List<FocusableAction> getAppBarActions() {
-    // Video AND audio playlists download (tracks queue through the same list
-    // pipeline); photo/mixed playlists keep the affordance hidden.
-    final isDownloadablePlaylist = widget.playlist.playlistType == 'video' || _isAudioPlaylist;
-    final ruleKey = syncRuleKey;
-    // Select the specific bool we care about so unrelated DownloadProvider
-    // ticks (e.g. active download progress) don't rebuild the app bar.
-    final hasRule = isDownloadablePlaylist && context.select<DownloadProvider, bool>((p) => p.hasSyncRule(ruleKey));
-
     return [
       if (items.isNotEmpty) ...[
         FocusableAction(icon: Symbols.play_arrow_rounded, tooltip: t.common.play, onPressed: playItems),
         FocusableAction(icon: Symbols.shuffle_rounded, tooltip: t.common.shuffle, onPressed: shufflePlayItems),
       ],
-      ...buildSyncRuleActions(
-        context,
-        ruleKey: ruleKey,
-        displayTitle: widget.playlist.title,
-        hasRule: hasRule,
-        showDownload: isDownloadablePlaylist && (items.isNotEmpty || hasRule),
-        onDownload: _downloadPlaylist,
-      ),
-      // Delete works on both backends now (Jellyfin uses /Items/{id} DELETE,
-      // wrapped in the neutral [MediaServerClient.deletePlaylist]). Smart
-      // playlists are still skipped — they're a Plex concept and are
-      // managed server-side via filter rules, not via DELETE.
       if (!widget.playlist.smart)
         FocusableAction(
           icon: Symbols.delete_rounded,
@@ -289,13 +267,6 @@ class _PlaylistDetailScreenState extends BaseMediaListDetailScreen<PlaylistDetai
       _listFocusNode.requestFocus();
     }
   }
-
-  Future<void> _downloadPlaylist() => downloadPlaylist(
-    context,
-    client: mediaClient,
-    downloadProvider: Provider.of<DownloadProvider>(context, listen: false),
-    playlist: widget.playlist,
-  );
 
   Future<void> _deletePlaylist() => deletePlaylistWithConfirm(
     context,
@@ -644,7 +615,6 @@ class _PlaylistDetailScreenState extends BaseMediaListDetailScreen<PlaylistDetai
   /// id wins when the backend exposes one.
   String _itemKeyId(MediaItem item) => switch (item) {
     PlexMediaItem(:final playlistItemId?) => 'p:$playlistItemId',
-    JellyfinMediaItem(:final playlistItemId?) => 'j:$playlistItemId',
     _ => item.id,
   };
 

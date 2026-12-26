@@ -46,7 +46,7 @@ class FakeAppIconPlatform {
 /// A purchasable Supporter entitlement the test turns on and off, the way a
 /// purchase or a confirmed refund would.
 class ToggleSupporter extends SupporterService {
-  ToggleSupporter({required this._unlocked}) : super.forTesting(availability: SupporterAvailability.purchasable);
+  ToggleSupporter({required this._unlocked}) : super.forTesting(availability: SupporterAvailability.free);
 
   bool _unlocked;
 

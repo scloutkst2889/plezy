@@ -48,13 +48,6 @@ extension _VideoPlayerBuildMethods on VideoPlayerScreenState {
 
   PlaybackSourceSubtitleChoice? _selectedSourceSubtitleChoiceForControls(List<MediaSubtitleTrack> tracks) {
     if (tracks.isEmpty) return null;
-    if (widget.isLive) {
-      // Live selection is owned by the session state, not a PlaybackSession.
-      final selected = _live.selectedSubtitle;
-      return selected == null
-          ? const PlaybackSourceSubtitleChoice.off()
-          : PlaybackSourceSubtitleChoice.source(selected.id);
-    }
     final selection = _playbackSession?.subtitleSelection;
     if (selection != null) {
       if (selection.isOff) return const PlaybackSourceSubtitleChoice.off();
@@ -76,11 +69,6 @@ extension _VideoPlayerBuildMethods on VideoPlayerScreenState {
       _playbackSession?.context.result.subtitleSidecars ?? const <PlaybackSubtitleSidecar>[];
 
   List<MediaSubtitleTrack> _sourceSubtitleTracksForControls() {
-    if (widget.isLive) {
-      // The live session lists only server-deliverable (burnable) streams;
-      // in-band captions stay in the native player track list.
-      return _live.session?.subtitleTracks ?? const <MediaSubtitleTrack>[];
-    }
     final sidecarSourceIds = {for (final sidecar in _sourceSubtitleSidecarsForControls()) ?sidecar.sourceStreamId};
     return selectableSourceSubtitleTracks(
       _currentMediaInfo?.subtitleTracks ?? const <MediaSubtitleTrack>[],
@@ -334,14 +322,8 @@ extension _VideoPlayerBuildMethods on VideoPlayerScreenState {
                         // ignore: no-empty-block - state update triggers rebuild to reflect shader change
                         onShaderChanged: () => _setPlayerState(() {}),
                         thumbnailDataBuilder: _scrubPreviewSource?.isAvailable == true ? _getThumbnailData : null,
-                        isLive: widget.isLive,
-                        liveChannelName: _live.channelName,
-                        captureBuffer: _live.captureBuffer,
-                        isAtLiveEdge: _live.atLiveEdge,
-                        liveEpochForPosition: widget.isLive ? _liveEpochForPosition : null,
-                        onLiveSeek: _live.captureBuffer != null ? _seekLiveToEpoch : null,
-                        onLiveSeekBy: _live.captureBuffer != null ? _liveSeek.seekBy : null,
-                        onJumpToLive: _live.captureBuffer != null && !_live.atLiveEdge ? _jumpToLiveEdge : null,
+                        isLive: false,
+                        liveChannelName: null,
                         isAmbientLightingEnabled: _ambientLightingService?.isEnabled ?? false,
                         onToggleAmbientLighting: _ambientLightingService?.isSupported == true
                             ? _visualEffects.toggleAmbientLighting

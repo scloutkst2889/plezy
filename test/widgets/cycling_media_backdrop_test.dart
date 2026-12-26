@@ -4,13 +4,10 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:plezy/media/media_item.dart';
-import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/services/device_performance.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/utils/media_image_helper.dart';
 import 'package:plezy/widgets/cycling_media_backdrop.dart';
-import 'package:plezy/widgets/tv_spotlight_background.dart';
 
 import '../test_helpers/prefs.dart';
 
@@ -408,39 +405,6 @@ void main() {
     await finishImageTransition(tester);
 
     expectVisibleBackdrop(tester, second.path);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('TV spotlight rotates the Jellyfin item backdrop list', (tester) async {
-    final item = JellyfinMediaItem(
-      id: 'show-1',
-      kind: MediaKind.show,
-      artPath: first.path,
-      backdropPaths: [first.path, second.path],
-      serverId: 'server-1',
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: TvSpotlightBackground(
-          item: item,
-          client: null,
-          showInfo: false,
-          allowNetwork: false,
-          localArtworkPathResolver: (path) => path,
-        ),
-      ),
-    );
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump();
-    await tester.pump();
-    expect(renderedFilePaths(tester), [first.path]);
-
-    await tester.pump(const Duration(seconds: 10));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump();
-    await tester.pump();
-    expect(renderedFilePaths(tester).last, second.path);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:plezy/widgets/app_icon.dart';
 import 'package:material_symbols_icons/symbols.dart';
-import 'package:provider/provider.dart';
 import '../focus/card_focus_scope.dart';
 import '../focus/focus_theme.dart';
 import '../focus/input_mode_tracker.dart';
@@ -20,9 +19,7 @@ import '../mixins/context_menu_tap_mixin.dart';
 import '../models/catalog/catalog_item.dart';
 import '../models/catalog/catalog_labels.dart';
 import '../models/catalog/catalog_metadata.dart';
-import '../providers/download_provider.dart';
 import '../providers/watch_state_store.dart';
-import '../services/download_storage_service.dart';
 import '../services/settings_service.dart';
 import 'catalog_context_menu.dart';
 import 'settings_builder.dart';
@@ -445,19 +442,7 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
   }
 
   /// Get the local poster path for offline mode
-  String? _getLocalPosterPath(BuildContext context, Object item) {
-    if (!widget.isOffline) return null;
-    if (item is! MediaItem) return null;
-
-    if (item.serverId == null) return null;
-
-    final downloadProvider = context.read<DownloadProvider>();
-    final globalKey = item.globalKey;
-
-    // Get artwork reference and resolve to local path using hash (includes serverId)
-    final artwork = downloadProvider.getArtworkPaths(globalKey);
-    return artwork?.getLocalPath(DownloadStorageService.instance, ServerId(item.serverId!));
-  }
+  String? _getLocalPosterPath(BuildContext _, Object _) => null;
 
   @override
   Widget build(BuildContext context) {

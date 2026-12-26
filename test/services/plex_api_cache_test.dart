@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/services/api_cache.dart';
-import 'package:plezy/services/jellyfin_api_cache.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/utils/active_client_scope.dart';
 import '../test_helpers/media_items.dart';
@@ -69,30 +68,24 @@ void main() {
       expect(await cache.get(ServerId('srv'), '/new'), isNull, reason: 'old database is no longer written');
     });
 
-    test('registered cleanup ignores backend initialization order and preserves pinned rows', () async {
+    test('registered cleanup preserves pinned rows and resolves Plex backend dispatch', () async {
       await cache.put(ServerId('srv'), '/volatile', {'value': 1});
       await cache.put(ServerId('srv'), '/pinned', {'value': 2});
       await cache.pin(ServerId('srv'), '/pinned');
 
-      // Register the other backend last; cleanup must not depend on whichever
-      // concrete singleton happened to initialize most recently.
-      JellyfinApiCache.initialize(db);
-      final mediaBrowserCache = ApiCache.forBackend(MediaBackend.jellyfin);
-      expect(identical(ApiCache.forBackend(MediaBackend.emby), mediaBrowserCache), isTrue);
+      expect(identical(ApiCache.forBackend(MediaBackend.plex), cache), isTrue);
       await ApiCache.clearRegisteredVolatile();
 
       expect(await cache.get(ServerId('srv'), '/volatile'), isNull);
       expect(await cache.get(ServerId('srv'), '/pinned'), {'value': 2});
     });
 
-    test('registering a new database drops stale backend dispatch entries', () async {
+    test('registering a new database updates backend dispatch entry', () async {
       final newDb = AppDatabase.forTesting(NativeDatabase.memory());
-      JellyfinApiCache.initialize(newDb);
+      PlexApiCache.initialize(newDb);
 
-      expect(() => ApiCache.forBackend(MediaBackend.plex), throwsStateError);
-      final replacement = JellyfinApiCache.instance;
-      expect(identical(ApiCache.forBackend(MediaBackend.jellyfin), replacement), isTrue);
-      expect(identical(ApiCache.forBackend(MediaBackend.emby), replacement), isTrue);
+      final replacement = PlexApiCache.instance;
+      expect(identical(ApiCache.forBackend(MediaBackend.plex), replacement), isTrue);
       expect(identical(replacement.database, newDb), isTrue);
 
       await newDb.close();
@@ -261,7 +254,6 @@ void main() {
     });
 
     test('pruneRegisteredVolatile drops stale unpinned rows while preserving fresh and pinned rows', () async {
-      JellyfinApiCache.initialize(db);
       await cache.put(ServerId('srv-a'), '/library/metadata/stale-volatile', mediaContainer(ratingKey: '1'));
       await cache.put(ServerId('srv-a'), '/library/metadata/fresh-volatile', mediaContainer(ratingKey: '2'));
       await cache.put(ServerId('srv-a'), '/library/metadata/stale-pinned', mediaContainer(ratingKey: '3'));

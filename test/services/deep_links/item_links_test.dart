@@ -82,32 +82,6 @@ void main() {
 
       expect(link.toUri().toString(), 'plezy://play?type=movie&tvdb=169');
     });
-
-    test('a Jellyfin movie gets a catalogue link too', () async {
-      final jellyfinMovie = testMediaItem(
-        id: 'jf-movie',
-        backend: MediaBackend.jellyfin,
-        kind: MediaKind.movie,
-        serverId: 'jf-server',
-      );
-
-      final link = await linkFrom(_allIds, item: jellyfinMovie);
-
-      expect(link.toUri().toString(), 'plezy://play?type=movie&tmdb=603');
-    });
-
-    test('an Emby show gets a catalogue link too', () async {
-      final embyShow = testMediaItem(
-        id: 'emby-show',
-        backend: MediaBackend.emby,
-        kind: MediaKind.show,
-        serverId: 'emby',
-      );
-
-      final link = await linkFrom(_allIds, item: embyShow);
-
-      expect(link.toUri().toString(), 'plezy://play?type=show&tvdb=169');
-    });
   });
 
   group('linkForItem fallbacks', () {
@@ -203,19 +177,6 @@ void main() {
       expect(client.calls, isEmpty);
       expect(link!.toUri().toString(), 'plezy://play?server=plex-1&id=ep-1');
       expect((DeepLink.tryParse(link.toUri().toString())! as PlayLink).target, link.target);
-    });
-
-    test('a Jellyfin episode links to itself', () async {
-      final episode = testMediaItem(
-        id: 'jf-ep',
-        backend: MediaBackend.jellyfin,
-        kind: MediaKind.episode,
-        serverId: 'jf-server',
-      );
-
-      final link = await linkForItem(_ExternalIdsClient(_allIds), episode);
-
-      expect(link!.target, ItemPlayTarget(serverId: ServerId('jf-server'), itemId: 'jf-ep'));
     });
 
     test('other kinds have no link', () async {

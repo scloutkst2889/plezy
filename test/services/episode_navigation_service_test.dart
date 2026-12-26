@@ -19,7 +19,7 @@ MediaItem _meta(String id, {String? title}) =>
 
 MediaItem _jfEpisode(String id, {required String seriesId, ServerId? serverId}) => testMediaItem(
   id: id,
-  backend: MediaBackend.jellyfin,
+  backend: MediaBackend.plex,
   kind: MediaKind.episode,
   title: 'Episode $id',
   serverId: serverId ?? ServerId('srv-jf'),
@@ -28,7 +28,7 @@ MediaItem _jfEpisode(String id, {required String seriesId, ServerId? serverId}) 
 
 MediaItem _jfMovie(String id) => testMediaItem(
   id: id,
-  backend: MediaBackend.jellyfin,
+  backend: MediaBackend.plex,
   kind: MediaKind.movie,
   title: 'Movie $id',
   serverId: ServerId('srv-jf'),
@@ -52,7 +52,7 @@ MediaItem _plexEpisode(String id, {required String seriesId, int? viewCount}) =>
 class _RecordingClient implements MediaServerClient {
   _RecordingClient({
     required this.seriesEpisodes,
-    this.clientBackend = MediaBackend.jellyfin,
+    this.clientBackend = MediaBackend.plex,
     this.fetchError,
     String serverId = 'srv-jf',
   }) : serverId = ServerId(serverId);

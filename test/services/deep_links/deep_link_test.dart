@@ -1,14 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/media/media_kind.dart';
-import 'package:plezy/models/livetv_channel.dart';
 import 'package:plezy/profiles/profile.dart';
-import 'package:plezy/screens/video_player/live_tv_session_args.dart';
 import 'package:plezy/services/deep_links/deep_link.dart';
 import 'package:plezy/utils/external_ids.dart';
-
-LiveTvChannel _channel(String key, {String? identifier, String? number, String? callSign}) =>
-    LiveTvChannel(key: key, identifier: identifier, number: number, callSign: callSign, hd: false);
 
 Profile _local(String id, String name) => Profile.local(id: id, displayName: name, createdAt: DateTime(2026));
 
@@ -41,18 +36,6 @@ void main() {
         ),
       );
       expect(((link as PlayLink).target as CatalogPlayTarget).plexGuid, 'plex://show/5d9c086c46115600200aa2fe');
-    });
-
-    test('reads a live channel', () {
-      final link = DeepLink.tryParse('plezy://live?channel=4.1&server=abc123&start=beginning') as LiveLink;
-      expect(link.channel, '4.1');
-      expect(link.serverId, 'abc123');
-      expect(link.startPosition, LiveTvStartPosition.beginning);
-      expect((DeepLink.tryParse('plezy://live?channel=KNTV')! as LiveLink).startPosition, LiveTvStartPosition.ask);
-      expect(
-        (DeepLink.tryParse('plezy://live?channel=4&start=live')! as LiveLink).startPosition,
-        LiveTvStartPosition.live,
-      );
     });
 
     test('reads open with and without a profile', () {
@@ -109,7 +92,6 @@ void main() {
           target: CatalogPlayTarget(kind: MediaKind.show, plexHash: '5d9c086c46115600200aa2fe'),
           mode: PlayMode.shuffle,
         ),
-        LiveLink(channel: 'KNTV & co', serverId: ServerId('abc'), startPosition: LiveTvStartPosition.live),
       ];
       for (final link in links) {
         final reparsed = DeepLink.tryParse(link.toUri().toString());
@@ -121,28 +103,6 @@ void main() {
           expect(play.mode, link.mode);
         }
       }
-    });
-  });
-
-  group('LiveLink.selectChannel', () {
-    final channels = [
-      _channel('k1', identifier: '004.1', number: '4.1', callSign: 'KNTVDT'),
-      _channel('k2', identifier: '011.1', number: '11.1', callSign: 'KNTVDT2'),
-      _channel('k3', identifier: '036.1', number: '4.1', callSign: 'KICU'),
-    ];
-
-    LiveTvChannel? select(String channel) => LiveLink(channel: channel).selectChannel(channels);
-
-    test('matches key, identifier, unique number and case-insensitive call sign', () {
-      expect(select('k2')?.key, 'k2');
-      expect(select('036.1')?.key, 'k3');
-      expect(select('11.1')?.key, 'k2');
-      expect(select('kntvdt')?.key, 'k1');
-    });
-
-    test('returns null for ambiguous or unknown channels', () {
-      expect(select('4.1'), isNull);
-      expect(select('999'), isNull);
     });
   });
 

@@ -10,7 +10,6 @@ import '../services/fullscreen_state_manager.dart';
 import 'package:flutter/services.dart';
 import 'package:plezy/utils/platform_detector.dart';
 import 'package:plezy/widgets/app_icon.dart';
-import 'package:plezy/widgets/background_download_warning_banner.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
 import '../widgets/collapsible_text.dart';
@@ -53,18 +52,12 @@ import '../services/plex_client.dart';
 import '../media/media_server_client.dart';
 import '../services/media_list_playback_launcher.dart';
 import '../utils/content_utils.dart';
-import '../models/download_models.dart';
-import '../services/download_storage_service.dart';
-import '../utils/download_version_utils.dart';
-import '../utils/download_utils.dart';
 import '../services/settings_service.dart';
 import '../services/watch_actions.dart';
 import '../widgets/settings_builder.dart';
 import '../utils/layout_constants.dart';
 import '../providers/catalog_sources_provider.dart';
-import '../providers/download_provider.dart';
 import '../providers/multi_server_provider.dart';
-import '../providers/offline_watch_provider.dart';
 import '../providers/watch_state_store.dart';
 import '../services/catalog/catalog_source.dart';
 import '../services/catalog/community_ratings.dart';
@@ -98,7 +91,6 @@ import '../widgets/fitting_title_text.dart';
 import '../utils/media_navigation_helper.dart';
 import '../widgets/focusable_tab_chip.dart';
 import '../widgets/hub_section.dart';
-import '../widgets/loading_indicator_box.dart';
 import '../widgets/rasterized_gradient.dart';
 import '../widgets/tv_browse_rail.dart';
 import '../widgets/tv_spotlight_background.dart';
@@ -144,8 +136,6 @@ const String _tvDetailSeasonHubIdPrefix = 'detail_season_';
 const String _tvDetailExtrasHubId = 'detail_extras';
 const String _tvDetailActorsHubId = 'detail_actors';
 const String _tvDetailActorPersonIdRawKey = 'tvDetailActorPersonId';
-
-enum _SyncRuleAction { edit, remove, delete }
 
 class _SeasonEpisodePager {
   final Map<String, PagedMediaListState<MediaItem>> _states = {};
@@ -594,12 +584,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
 
     if (event.changeType == WatchStateChangeType.progressUpdate && event.isNowWatched != true) return;
 
-    if (widget.isOffline) {
-      if (_metadata.isShow) {
-        unawaited(_loadOfflineOnDeckEpisode());
-      }
-      return;
-    }
+    if (widget.isOffline) return;
 
     // Online: refresh server-derived counters and on-deck state. A watched
     // episode can change the hero play target even when the episode row itself
@@ -1195,36 +1180,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     );
   }
 
-  /// Build radial progress indicator for download button
-  /// If progressPercent is null or 0, shows indeterminate spinner
-  Widget _buildRadialProgress(double? progressPercent) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final size = PlatformDetector.isTV() ? 26.0 : 20.0;
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        alignment: .center,
-        children: [
-          // Background circle (only show if we have determinate progress)
-          if (progressPercent != null && progressPercent > 0)
-            CircularProgressIndicator(
-              value: 1.0,
-              strokeWidth: 2.0,
-              valueColor: AlwaysStoppedAnimation<Color>(colorScheme.primary.withValues(alpha: 0.2)),
-            ),
-          // Progress circle (indeterminate if no progress, determinate otherwise)
-          CircularProgressIndicator(
-            value: (progressPercent != null && progressPercent > 0) ? progressPercent : null, // null = indeterminate
-            strokeWidth: 2.0,
-            valueColor: AlwaysStoppedAnimation<Color>(colorScheme.primary),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Build action buttons row (play, shuffle, download, mark watched)
+  /// Build action buttons row (play, shuffle, mark watched)
   /// Build a metadata chip with optional leading icon or widget
   Widget _buildMetadataChip(String text, {IconData? icon, Widget? leading}) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -1576,17 +1532,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     return null;
   }
 
-  String? _offlineArtworkCandidatePath(BuildContext context, String? artworkPath) {
-    if (!widget.isOffline || _metadata.serverId == null) return null;
-    return context.read<DownloadProvider>().getArtworkLocalPath(ServerId(_metadata.serverId!), artworkPath);
-  }
-
-  String _syncRuleKeyForMetadata(BuildContext context, DownloadProvider downloadProvider, MediaItem metadata) {
-    final serverId = metadata.serverId;
-    final client = _getMediaClientForMetadata(context);
-    if (client == null || serverId == null) return metadata.globalKey;
-    return downloadProvider.syncRuleKeyForClient(client, metadata.id, serverId: ServerId(serverId));
-  }
+  String? _offlineArtworkCandidatePath(BuildContext context, String? artworkPath) => null;
 
   void _navigateToActorMedia(MediaRole actor) {
     final personId = actor.id;
@@ -1606,79 +1552,6 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     );
   }
 
-  /// Resolve version selection for download using shared utility.
-  Future<DownloadVersionConfig?> _resolveDownloadVersion(
-    BuildContext context,
-    MediaItem metadata,
-    MediaServerClient client,
-  ) {
-    final fallback = _fullMetadata?.mediaVersions;
-    return resolveDownloadVersion(context, metadata, client, fallbackVersions: fallback);
-  }
-
-  /// Shows actions for a synced item: edit count, remove rule, delete downloads.
-  Future<void> _showSyncRuleActions(
-    BuildContext context,
-    DownloadProvider downloadProvider,
-    MediaItem metadata, {
-    required String ruleKey,
-    required String downloadGlobalKey,
-  }) async {
-    final syncRule = downloadProvider.getSyncRule(ruleKey);
-    if (syncRule == null) return;
-
-    final selected = await showOptionPickerDialog<_SyncRuleAction>(
-      context,
-      title: t.downloads.manageSyncRule,
-      options: [
-        (icon: Symbols.edit_rounded, label: t.downloads.editSyncRule, value: _SyncRuleAction.edit),
-        (icon: Symbols.sync_disabled_rounded, label: t.downloads.removeSyncRule, value: _SyncRuleAction.remove),
-        (icon: Symbols.delete_rounded, label: t.downloads.deleteDownload, value: _SyncRuleAction.delete),
-      ],
-    );
-
-    if (selected == null || !_canUseDetail || !context.mounted) return;
-
-    switch (selected) {
-      case _SyncRuleAction.edit:
-        final updated = await editSyncRuleCount(
-          context,
-          downloadProvider: downloadProvider,
-          globalKey: ruleKey,
-          currentCount: syncRule.episodeCount,
-          displayTitle: metadata.displayTitle,
-        );
-        if (updated && context.mounted) {
-          showSuccessSnackBar(context, t.downloads.syncRuleUpdated);
-        }
-
-      case _SyncRuleAction.remove:
-        final removed = await confirmAndRemoveSyncRule(
-          context,
-          downloadProvider: downloadProvider,
-          globalKey: ruleKey,
-          displayTitle: metadata.displayTitle,
-        );
-        if (removed != null && context.mounted) {
-          showSuccessSnackBar(context, syncRuleRemovalMessage(removed));
-        }
-
-      case _SyncRuleAction.delete:
-        final confirmed = await showDeleteConfirmation(
-          context,
-          title: t.downloads.deleteDownload,
-          message: t.downloads.deleteConfirm(title: metadata.displayTitle),
-        );
-        if (confirmed && context.mounted) {
-          await downloadProvider.deleteSyncRule(ruleKey);
-          await downloadProvider.deleteDownload(downloadGlobalKey);
-          if (context.mounted) {
-            showSuccessSnackBar(context, t.downloads.downloadDeleted);
-          }
-        }
-    }
-  }
-
   Future<void> _loadFullMetadata() async {
     if (!_canUseDetail) return;
     _invalidatePlaybackProbes(refreshItems: true);
@@ -1688,29 +1561,15 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
       _hasLoadedRelatedHubs = false;
     });
 
-    // Offline mode: try to load full metadata from cache (has clearLogo, summary, etc.)
     if (widget.isOffline) {
-      final serverId = serverIdOrNull(_metadata.serverId);
-      final cachedMetadata = serverId == null
-          ? null
-          : await context.read<DownloadProvider>().lookupOfflineMetadata(serverId, _metadata.id);
-      if (!_canUseDetail) return;
       setState(() {
-        _fullMetadata = cachedMetadata ?? _metadata;
+        _fullMetadata = _metadata;
         _isLoadingMetadata = false;
+        _hasLoadedSeasons = true;
+        _hasLoadedEpisodes = true;
         _hasLoadedExtras = true;
         _hasLoadedRelatedHubs = true;
       });
-
-      if (_metadata.isShow) {
-        _loadSeasonsFromDownloads();
-        // Get offline OnDeck episode
-        unawaited(_loadOfflineOnDeckEpisode());
-      } else if (_metadata.isSeason) {
-        _seasons = [_metadata];
-        _showEpisodesDirectly = true;
-        _loadEpisodesFromDownloads();
-      }
       return;
     }
 
@@ -1924,84 +1783,6 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     }
   }
 
-  /// Load seasons from downloaded episodes (offline mode)
-  void _loadSeasonsFromDownloads() {
-    if (!_canUseDetail) return;
-    _seasonsCompleter = Completer<void>();
-    setState(() {
-      _isLoadingSeasons = true;
-    });
-
-    final downloadProvider = context.read<DownloadProvider>();
-    final episodes = downloadProvider.getDownloadedEpisodesForShow(_metadata.globalKey);
-    // Season rows come from the provider: stored season metadata when present,
-    // with leaf counts and library identity derived from the downloaded
-    // episodes so the unwatched badge and library grouping work offline.
-    final seasons = downloadProvider.downloadedSeasonsForShow(_metadata.globalKey, showFallback: _metadata);
-
-    // Group episodes by season for the per-season pager cache.
-    final Map<int, List<MediaItem>> seasonMap = {};
-    for (final episode in episodes) {
-      final seasonNum = episode.parentIndex ?? 0;
-      seasonMap.putIfAbsent(seasonNum, () => []).add(episode);
-    }
-
-    _updateSeasonTabFocusNodes(seasons.length);
-    for (final entry in seasonMap.entries) {
-      final seasonRatingKey = entry.value.first.parentId ?? '';
-      final sortedEpisodes = entry.value..sort((a, b) => (a.index ?? 0).compareTo(b.index ?? 0));
-      _seasonEpisodePager.completeFirstPage(seasonRatingKey, sortedEpisodes, sortedEpisodes.length);
-    }
-
-    final onDeckSeasonIndex = _findOnDeckSeasonIndex(seasons);
-
-    setState(() {
-      _seasons = seasons;
-      _isLoadingSeasons = false;
-      _hasLoadedSeasons = true;
-      _selectedSeasonIndex = onDeckSeasonIndex;
-    });
-
-    // Load episodes for the selected season from cache
-    if (seasons.isNotEmpty) {
-      _fetchSeasonEpisodes(onDeckSeasonIndex);
-    }
-
-    if (!(_seasonsCompleter?.isCompleted ?? true)) {
-      _seasonsCompleter?.complete();
-    }
-  }
-
-  /// Downloaded episodes of the show at [showGlobalKey] belonging to the
-  /// season with [seasonIndex], sorted by episode number.
-  List<MediaItem> _downloadedEpisodesForSeason(
-    DownloadProvider downloadProvider,
-    String showGlobalKey,
-    int? seasonIndex,
-  ) {
-    return downloadProvider
-        .getDownloadedEpisodesForShow(showGlobalKey)
-        .where((ep) => ep.parentIndex == seasonIndex)
-        .toList()
-      ..sort((a, b) => (a.index ?? 0).compareTo(b.index ?? 0));
-  }
-
-  void _loadEpisodesFromDownloads() {
-    if (!_canUseDetail) return;
-    final downloadProvider = context.read<DownloadProvider>();
-    final seasonEpisodes = _downloadedEpisodesForSeason(
-      downloadProvider,
-      _metadata.seriesGlobalKey ?? '',
-      _metadata.index,
-    );
-
-    setState(() {
-      _allEpisodes = _allEpisodes.completeInitialLoad(seasonEpisodes, seasonEpisodes.length);
-      _episodes = _allEpisodes.items;
-      _hasLoadedEpisodes = true;
-    });
-  }
-
   void _updateSeasonTabFocusNodes(int count) {
     if (_seasonTabFocusNodes.length != count) {
       for (final node in _seasonTabFocusNodes) {
@@ -2065,19 +1846,14 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
 
     try {
       if (widget.isOffline) {
-        // Offline: load from downloads (already the complete set).
-        final downloadProvider = context.read<DownloadProvider>();
-        final seasonEpisodes = _downloadedEpisodesForSeason(downloadProvider, _metadata.globalKey, season.index);
         _completeSeasonEpisodesLoad(
           seasonIndex: seasonIndex,
           seasonId: seasonId,
-          episodes: seasonEpisodes,
-          total: seasonEpisodes.length,
+          episodes: const <MediaItem>[],
+          total: 0,
           generation: generation,
         );
       } else {
-        // Resolve the right backend client so Jellyfin (where the typed
-        // PlexClient helper returns null) loads episodes too.
         final mediaClient = _getMediaClientForMetadata(context);
         if (mediaClient == null) {
           _completeSeasonEpisodesLoad(
@@ -2674,9 +2450,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
                   unawaited(_refreshItemInPlace(source));
                 },
                 onListRefresh: () {
-                  if (widget.isOffline) {
-                    _loadSeasonsFromDownloads();
-                  } else {
+                  if (!widget.isOffline) {
                     _loadSeasons();
                   }
                 },
@@ -2938,11 +2712,6 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
           return _buildEpisodeListTail();
         }
         final episode = _episodes[index];
-        String? localPosterPath;
-        if (widget.isOffline && episode.serverId != null) {
-          final artworkRef = context.read<DownloadProvider>().getArtworkPaths(episode.globalKey);
-          localPosterPath = artworkRef?.getLocalPath(DownloadStorageService.instance, ServerId(episode.serverId!));
-        }
         return EpisodeCard(
           episode: episode,
           client: client,
@@ -2962,7 +2731,6 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
                   }
                 }
               : null,
-          localPosterPath: localPosterPath,
           onTap: () async {
             await navigateToVideoPlayerWithRefresh(
               context,
@@ -3284,24 +3052,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     if (!_episodeListPageError) unawaited(_loadMoreEpisodeList());
   }
 
-  /// Load the next unwatched episode for offline mode (offline OnDeck)
-  Future<void> _loadOfflineOnDeckEpisode() async {
-    if (!_canUseDetail) return;
-    final offlineWatchProvider = context.read<OfflineWatchProvider>();
-    final nextEpisode = await offlineWatchProvider.getNextUnwatchedEpisode(_metadata.globalKey);
-    if (!_canUseDetail) return;
-
-    setStateIfMounted(() {
-      _onDeckEpisode = nextEpisode;
-    });
-
-    if (nextEpisode != null) {
-      appLogger.d('Offline OnDeck: S${nextEpisode.parentIndex}E${nextEpisode.index} - ${nextEpisode.title}');
-    }
-  }
-
-  /// Online counterpart to [_loadOfflineOnDeckEpisode]: when the backend
-  /// omitted an on-deck episode (e.g. the show was removed from Continue
+  /// When the backend omitted an on-deck episode (e.g. the show was removed from Continue
   /// Watching) synthesize one from the on-deck season's already-loaded episodes
   /// so the next unwatched episode is highlighted/focused and the Play button
   /// resumes it. No-op once a backend on-deck episode exists, or when every
@@ -3329,12 +3080,8 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
     }
     try {
       // If seasons aren't loaded yet, wait for them or load them
-      if (_seasons.isEmpty && !_isLoadingSeasons) {
-        if (widget.isOffline) {
-          _loadSeasonsFromDownloads();
-        } else {
-          await _loadSeasons();
-        }
+      if (_seasons.isEmpty && !_isLoadingSeasons && !widget.isOffline) {
+        await _loadSeasons();
       }
 
       // Wait for seasons to finish loading if they're currently loading
@@ -3354,12 +3101,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen>
       final firstSeason = defaultPlaybackSeason(_seasons)!;
 
       MediaItem? firstEpisode;
-      if (widget.isOffline) {
-        // In offline mode, get episodes from downloads (filtered to this season).
-        final downloadProvider = context.read<DownloadProvider>();
-        final episodes = _downloadedEpisodesForSeason(downloadProvider, _metadata.globalKey, firstSeason.index);
-        firstEpisode = episodes.isEmpty ? null : episodes.first;
-      } else {
+      if (!widget.isOffline) {
         final client = getServerBoundMediaClient(context);
         if (client == null) return;
         firstEpisode = await fetchFirstEpisodeForSeason(

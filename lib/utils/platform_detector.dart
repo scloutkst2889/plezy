@@ -230,10 +230,8 @@ class PlatformDetector {
     return TvDetectionService.isAppleTVSync();
   }
 
-  /// True on Android Automotive OS head units.
-  static bool isAutomotive() {
-    return TvDetectionService.isAutomotiveSync();
-  }
+  /// Always false in personal Linux desktop build (Android Automotive removed).
+  static bool isAutomotive() => false;
 
   /// Detects if the app should use side navigation (Desktop or TV).
   /// TV is covered because [isMobile] excludes it, so [isDesktop] is true there.

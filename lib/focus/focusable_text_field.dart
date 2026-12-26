@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../services/gamepad_service.dart';
 import '../utils/platform_detector.dart';
 import '../utils/text_input_diagnostics.dart';
 import '../widgets/tv_virtual_keyboard.dart';
@@ -131,7 +130,6 @@ class _NativeTvTextInputFocusBridge {
     }
     _lastSentFocused = anyFocused;
     _logTvTextInput('NativeFocusBridge sending anyFocused=$anyFocused tokenCount=${_focusedTokens.length}');
-    unawaited(GamepadService.setNativeTextInputFocused(anyFocused));
     unawaited(_sendFocused(anyFocused));
   }
 

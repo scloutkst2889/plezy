@@ -8,13 +8,11 @@ import '../utils/media_server_http_client.dart' show AbortController, MediaServe
 import '../utils/external_ids.dart';
 import '../utils/watch_state_notifier.dart';
 import 'artist_discography.dart';
-import 'download_resolution.dart';
 import 'ids.dart';
 import 'library_filter_result.dart';
 import 'library_genre.dart';
 import 'library_change_event.dart';
 import 'library_query.dart';
-import 'live_tv_support.dart';
 import 'lyrics.dart';
 import 'media_backend.dart';
 import 'media_file_info.dart';
@@ -871,40 +869,10 @@ abstract class MediaServerClient {
   /// metadata, even when the caller intends to play a downloaded copy.
   Future<PlaybackInitializationResult> getPlaybackInitialization(PlaybackInitializationOptions options);
 
-  /// Backend-neutral live-TV operations. Always returns a wrapper; consult
-  /// [LiveTvSupport.isAvailable] to find out whether the server actually
-  /// has live TV configured before calling other methods. Recording and DVR
-  /// administration are available through [MediaServerClientLiveTv.liveTvDvr].
-  LiveTvSupport get liveTv;
-
-  /// Resolve the download URL for [item]'s primary video file along with
-  /// any external subtitle tracks that should be saved alongside it.
-  ///
-  /// [mediaIndex] selects among multiple media versions when an item has them.
-  ///
-  /// A successful applicable response may contain no URL. The primary lookup
-  /// (item metadata, media source, direct-stream URL) throws on request,
-  /// cancellation, and malformed-payload failures. The external-subtitle
-  /// enrichment leg is best-effort: when Jellyfin/Emby's PlaybackInfo fails
-  /// (other than by auth rejection or cancellation, which still throw) or is
-  /// malformed, the result carries the static-stream URL alone with
-  /// [DownloadResolution.externalSubtitlesResolved] false, which the download
-  /// pipeline treats as "retry subtitles later", never as a failed download.
-  Future<DownloadResolution> resolveDownload(MediaItem item, {int mediaIndex = 0, String? mediaSourceId});
-
   /// Return [item] with `libraryId`/`libraryTitle` populated when the backend
   /// can resolve them. Plex items already carry librarySectionID/Title and are
-  /// returned unchanged; Jellyfin/Emby look the owning CollectionFolder up via
-  /// `/Items/{id}/Ancestors`. Used by the download pipeline to stamp library
-  /// identity onto the durable row. May throw — callers treat failure as
-  /// "unstamped" and must not let it block their work.
+  /// returned unchanged.
   Future<MediaItem> stampLibrary(MediaItem item);
-
-  /// The artwork files the download pipeline should persist for [item] so
-  /// the offline UI can render its poster, clear logo, and background art.
-  /// Each entry pairs the absolute URL with a stable `localKey` the
-  /// storage service hashes to deduplicate across items that share blobs.
-  List<DownloadArtworkSpec> resolveDownloadArtwork(MediaItem item);
 
   /// Resolve what an OS-level external player (VLC, Infuse, MX Player, etc.)
   /// is handed: a fully-qualified URL it can fetch directly, plus the item's
@@ -1002,13 +970,6 @@ extension MediaServerClientScope on MediaServerClient {
       serverAcknowledged: false,
     );
   }
-}
-
-extension MediaServerClientLiveTv on MediaServerClient {
-  /// Optional recording/admin adapter, gated by the backend capability flag.
-  /// Call sites use this rather than assuming every Live TV backend supports
-  /// Plex's DVR surface.
-  LiveTvDvrSupport? get liveTvDvr => capabilities.liveTvDvr ? liveTv.dvr : null;
 }
 
 /// Optional capability for clients that can fetch a season's episodes without

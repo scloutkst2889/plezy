@@ -45,9 +45,9 @@ void main() {
   testWidgets('Jellyfin hub advances by raw page size after screen filtering', (tester) async {
     final items = List.generate(
       205,
-      (index) => _item(index, libraryId: index.isEven ? '7' : '8', backend: MediaBackend.jellyfin),
+      (index) => _item(index, libraryId: index.isEven ? '7' : '8', backend: MediaBackend.plex),
     );
-    final harness = await _createHarness(items, backend: MediaBackend.jellyfin);
+    final harness = await _createHarness(items, backend: MediaBackend.plex);
 
     await tester.pumpWidget(
       harness.wrap(
@@ -78,8 +78,8 @@ void main() {
   });
 
   testWidgets('iOS status-bar tap scrolls the hub grid to top', (tester) async {
-    final items = List.generate(60, (index) => _item(index, backend: MediaBackend.jellyfin));
-    final harness = await _createHarness(items, backend: MediaBackend.jellyfin);
+    final items = List.generate(60, (index) => _item(index, backend: MediaBackend.plex));
+    final harness = await _createHarness(items, backend: MediaBackend.plex);
 
     await tester.pumpWidget(
       harness.wrap(
@@ -115,8 +115,8 @@ void main() {
   });
 
   testWidgets('Jellyfin Recently Added fetches every page only as the user reaches the end', (tester) async {
-    final items = List.generate(450, (index) => _item(index, backend: MediaBackend.jellyfin));
-    final harness = await _createHarness(items, backend: MediaBackend.jellyfin);
+    final items = List.generate(450, (index) => _item(index, backend: MediaBackend.plex));
+    final harness = await _createHarness(items, backend: MediaBackend.plex);
 
     await tester.pumpWidget(
       harness.wrap(
@@ -151,8 +151,8 @@ void main() {
   });
 
   testWidgets('Jellyfin Recently Added does not fetch past a page that has not been laid out yet', (tester) async {
-    final items = List.generate(450, (index) => _item(index, backend: MediaBackend.jellyfin));
-    final harness = await _createHarness(items, backend: MediaBackend.jellyfin);
+    final items = List.generate(450, (index) => _item(index, backend: MediaBackend.plex));
+    final harness = await _createHarness(items, backend: MediaBackend.plex);
 
     await tester.pumpWidget(
       harness.wrap(
@@ -624,8 +624,7 @@ class _PagedHubClient implements MediaServerClient {
   String? get serverName => 'Server';
 
   @override
-  ServerCapabilities get capabilities =>
-      backend == MediaBackend.plex ? ServerCapabilities.plex : ServerCapabilities.jellyfin;
+  ServerCapabilities get capabilities => ServerCapabilities.plex;
 
   @override
   Future<LibraryPage<MediaItem>> fetchMoreHubItemsPage(

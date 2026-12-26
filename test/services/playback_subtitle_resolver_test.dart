@@ -2,10 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/media/media_source_info.dart';
-import 'package:plezy/media/account_preferences.dart';
-import 'package:plezy/models/jellyfin/jellyfin_account_preferences.dart';
 import 'package:plezy/mpv/mpv.dart';
-import 'package:plezy/services/jellyfin_media_info_mapper.dart';
 import 'package:plezy/services/playback_initialization_types.dart';
 import 'package:plezy/services/playback_subtitle_resolver.dart';
 import 'package:plezy/services/subtitle_preference.dart';
@@ -209,7 +206,7 @@ void main() {
     });
   });
 
-  final metadata = testMediaItem(id: 'movie-1', backend: MediaBackend.jellyfin, kind: MediaKind.movie);
+  final metadata = testMediaItem(id: 'movie-1', backend: MediaBackend.plex, kind: MediaKind.movie);
 
   test('attaches only the server-selected sidecar from the full catalog', () {
     final result = PlaybackSubtitleResolver.resolve(
@@ -289,58 +286,6 @@ void main() {
 
     expect(result.isOff, isTrue);
     expect(result.sidecarsAtOpen, isEmpty);
-  });
-
-  group('Jellyfin server subtitle answer', () {
-    // Verbatim shape of a direct-played episode from a real Jellyfin server:
-    // the container flags one row default+forced, and the response carries the
-    // index the server picked for this user (null when it picked none).
-    MediaSourceInfo jellyfinInfo({Object? defaultSubtitleStreamIndex}) => jellyfinMediaSourceToMediaSourceInfo({
-      'Id': 'src-1',
-      'DefaultSubtitleStreamIndex': defaultSubtitleStreamIndex,
-      'MediaStreams': [
-        {'Index': 1, 'Type': 'Audio', 'Language': 'eng', 'IsDefault': true},
-        {'Index': 3, 'Type': 'Subtitle', 'Language': 'eng', 'Codec': 'ass', 'IsDefault': true, 'IsForced': true},
-        {'Index': 4, 'Type': 'Subtitle', 'Language': 'eng', 'Codec': 'ass'},
-      ],
-    });
-
-    AccountPreferences profileWithMode(String mode) =>
-        JellyfinAccountPreferences.fromConfiguration({'SubtitleMode': mode, 'PlayDefaultAudioTrack': true});
-
-    test('a user who turned subtitles off on the server gets none (#1779)', () {
-      final result = PlaybackSubtitleResolver.resolve(
-        metadata: metadata,
-        mediaInfo: jellyfinInfo(),
-        sidecars: const [],
-        profileSettings: profileWithMode('None'),
-      );
-
-      expect(result.isOff, isTrue);
-    });
-
-    test('the stream the server did pick still plays', () {
-      final result = PlaybackSubtitleResolver.resolve(
-        metadata: metadata,
-        mediaInfo: jellyfinInfo(defaultSubtitleStreamIndex: 3),
-        sidecars: const [],
-        profileSettings: profileWithMode('Default'),
-      );
-
-      expect(result.isOff, isFalse);
-      expect(result.primarySourceStreamId, 3);
-    });
-
-    test('an off persisted through progress reports plays nothing', () {
-      final result = PlaybackSubtitleResolver.resolve(
-        metadata: metadata,
-        mediaInfo: jellyfinInfo(defaultSubtitleStreamIndex: -1),
-        sidecars: const [],
-        profileSettings: profileWithMode('Default'),
-      );
-
-      expect(result.isOff, isTrue);
-    });
   });
 
   test('retains each source metadata row for a shared preloaded container', () {
@@ -691,53 +636,6 @@ void main() {
       );
 
       expect(result.primarySourceStreamId, 53194);
-      expect(result.declinedPreference, isNull);
-    });
-
-    test('a Jellyfin signs pick beats the server per-episode default on the next episode (#1785)', () {
-      // Verbatim shape from a live Jellyfin server (Attack on Titan): both
-      // rows English ASS, discriminated by Title, and the server names the
-      // full-dialogue row (DefaultSubtitleStreamIndex 3) on every episode.
-      MediaSourceInfo episodeInfo() => jellyfinMediaSourceToMediaSourceInfo({
-        'Id': 'src-1',
-        'DefaultSubtitleStreamIndex': 3,
-        'MediaStreams': [
-          {'Index': 1, 'Type': 'Audio', 'Language': 'jpn', 'IsDefault': true},
-          {
-            'Index': 3,
-            'Type': 'Subtitle',
-            'Language': 'eng',
-            'Codec': 'ass',
-            'Title': 'Full Subtitles',
-            'DisplayTitle': 'Full Subtitles - English - Default - ASS',
-            'IsDefault': true,
-          },
-          {
-            'Index': 4,
-            'Type': 'Subtitle',
-            'Language': 'eng',
-            'Codec': 'ass',
-            'Title': 'Signs & Songs',
-            'DisplayTitle': 'Signs & Songs - English - ASS',
-          },
-        ],
-      });
-
-      final e1 = episodeInfo();
-      final picked = e1.subtitleTracks.firstWhere((row) => row.id == 4);
-      final committed = PlaybackSubtitleResolver.subtitleTrackForSource(picked);
-      expect(committed.title, 'Signs & Songs');
-
-      final carried = SubtitlePreference.demoteToIntent(SubtitlePreference.track(committed));
-      final result = PlaybackSubtitleResolver.resolve(
-        metadata: metadata,
-        mediaInfo: episodeInfo(),
-        sidecars: const [],
-        preferredSubtitleTrack: carried,
-        preserveSourceIdentity: false,
-      );
-
-      expect(result.primarySourceStreamId, 4);
       expect(result.declinedPreference, isNull);
     });
   });

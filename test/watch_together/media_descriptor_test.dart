@@ -10,7 +10,6 @@ import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/media/media_part.dart';
 import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/media_version.dart';
-import 'package:plezy/services/jellyfin_api_cache.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/utils/external_ids.dart';
 import 'package:plezy/watch_together/models/watch_copy.dart';
@@ -48,34 +47,6 @@ MediaServerClient _plexServer(Map<String, Map<String, Object?>> items) {
   addTearDown(client.close);
   return client;
 }
-
-/// A Jellyfin or Emby server answering `/Users/user-1/Items/{id}` from [items].
-MediaServerClient _mediaBrowserServer(MediaBackend backend, Map<String, Map<String, Object?>> items) {
-  Future<http.Response> handle(http.Request request) async {
-    final segments = request.url.pathSegments;
-    if (segments.length == 4 && segments[0] == 'Users' && segments[2] == 'Items') {
-      final item = items[segments[3]];
-      if (item != null) return jsonResponse(item);
-      return http.Response('not found', 404);
-    }
-    return http.Response('unexpected ${request.url.path}', 500);
-  }
-
-  final client = backend == MediaBackend.emby
-      ? testEmbyClient(
-          connection: testEmbyConnection(machineId: 'emby-1'),
-          handler: handle,
-        )
-      : testJellyfinClient(
-          connection: testJellyfinConnection(machineId: 'jellyfin-1'),
-          handler: handle,
-        );
-  addTearDown(client.close);
-  return client;
-}
-
-/// Jellyfin ticks for [ms].
-int _ticks(int ms) => ms * 10000;
 
 Future<MediaItem> _fetch(MediaServerClient client, String id) async => (await client.fetchItem(id))!;
 
@@ -132,7 +103,6 @@ void main() {
   setUp(() {
     db = AppDatabase.forTesting(NativeDatabase.memory());
     PlexApiCache.initialize(db);
-    JellyfinApiCache.initialize(db);
   });
 
   tearDown(() async {
@@ -308,145 +278,6 @@ void main() {
       expect(media.file?.sizeBytes, 5000);
     });
   });
-
-  for (final backend in [MediaBackend.jellyfin, MediaBackend.emby]) {
-    group(backend.name, () {
-      test('a movie carries its ProviderIds', () async {
-        final client = _mediaBrowserServer(backend, {
-          'movie-1': {
-            'Id': 'movie-1',
-            'Type': 'Movie',
-            'Name': 'The Matrix',
-            'ProductionYear': 1999,
-            'RunTimeTicks': _ticks(8160000),
-            'ProviderIds': {'Imdb': 'tt0133093', 'Tmdb': '603'},
-            'MediaSources': [
-              {
-                'Id': 'src-1',
-                'Path': '/media/movies/The Matrix.mkv',
-                'Size': 4200000000,
-                'Container': 'mkv',
-                'RunTimeTicks': _ticks(8160000),
-              },
-            ],
-          },
-        });
-        final item = await _fetch(client, 'movie-1');
-
-        final media = await _describe(WatchCopy.of(item, item.mediaVersions!.single), client);
-
-        expect(media.kind, owp.MediaKind.movie);
-        expect(media.title, 'The Matrix');
-        expect(media.year, 1999);
-        expect(media.ids, {'imdb': 'tt0133093', 'tmdb': '603'});
-        expect(media.durationMs, 8160000);
-        expect(media.file?.name, 'The Matrix.mkv');
-        expect(media.ext, {
-          plezyExtName: {'server': item.serverId, 'item': 'movie-1', 'version': 'src-1'},
-        });
-      });
-
-      test('a multi-version item is described with the version source RunTimeTicks', () async {
-        final client = _mediaBrowserServer(backend, {
-          'movie-1': {
-            'Id': 'movie-1',
-            'Type': 'Movie',
-            'Name': 'Blade Runner',
-            'ProductionYear': 1982,
-            'RunTimeTicks': _ticks(7020000),
-            'MediaSources': [
-              {'Id': 'theatrical', 'Name': 'Theatrical', 'Size': 100, 'RunTimeTicks': _ticks(7020000)},
-              {'Id': 'final', 'Name': 'Final Cut', 'Size': 200, 'RunTimeTicks': _ticks(7380000)},
-            ],
-          },
-        });
-        final item = await _fetch(client, 'movie-1');
-        final finalCut = item.mediaVersions!.firstWhere((version) => version.id == 'final');
-
-        final media = await _describe(WatchCopy.of(item, finalCut), client);
-
-        expect(media.durationMs, 7380000);
-        expect(media.file?.sizeBytes, 200);
-      });
-
-      test('a single source without its own length falls back to the item length', () async {
-        final client = _mediaBrowserServer(backend, {
-          'movie-1': {
-            'Id': 'movie-1',
-            'Type': 'Movie',
-            'Name': 'Alien',
-            'RunTimeTicks': _ticks(7020000),
-            'MediaSources': [
-              {'Id': 'src-1', 'Size': 100},
-            ],
-          },
-        });
-        final item = await _fetch(client, 'movie-1');
-
-        final media = await _describe(WatchCopy.of(item, item.mediaVersions!.single), client);
-
-        expect(media.durationMs, 7020000);
-      });
-
-      test('an episode carries its series ProviderIds and numbers', () async {
-        final client = _mediaBrowserServer(backend, {
-          'ep-1': {
-            'Id': 'ep-1',
-            'Type': 'Episode',
-            'Name': 'Half Loop',
-            'SeriesId': 'series-1',
-            'SeriesName': 'Severance',
-            'ParentIndexNumber': 1,
-            'IndexNumber': 2,
-            'RunTimeTicks': _ticks(3300000),
-            'ProviderIds': {'Tvdb': '8247063'},
-            'MediaSources': [
-              {'Id': 'src-1', 'Size': 300, 'RunTimeTicks': _ticks(3300000)},
-            ],
-          },
-          'series-1': {
-            'Id': 'series-1',
-            'Type': 'Series',
-            'Name': 'Severance',
-            'ProductionYear': 2022,
-            'ProviderIds': {'Imdb': 'tt11280740', 'Tvdb': '371980'},
-          },
-        });
-        final item = await _fetch(client, 'ep-1');
-
-        final media = await _describe(WatchCopy.of(item, item.mediaVersions!.single), client);
-
-        expect(media.kind, owp.MediaKind.episode);
-        expect(media.ids, {'tvdb': '8247063'});
-        expect(media.series?.title, 'Severance');
-        expect(media.series?.year, 2022);
-        expect(media.series?.ids, {'imdb': 'tt11280740', 'tvdb': '371980'});
-        expect((media.season, media.episode), (1, 2));
-      });
-
-      test('a Video item goes out as a video without IDs', () async {
-        final client = _mediaBrowserServer(backend, {
-          'video-1': {
-            'Id': 'video-1',
-            'Type': 'Video',
-            'Name': 'Birthday 2019',
-            'RunTimeTicks': _ticks(60000),
-            'ProviderIds': {'Imdb': 'tt0133093'},
-            'MediaSources': [
-              {'Id': 'src-1', 'Path': '/home/Birthday 2019.mp4', 'Size': 5000, 'RunTimeTicks': _ticks(60000)},
-            ],
-          },
-        });
-        final item = await _fetch(client, 'video-1');
-
-        final media = await _describe(WatchCopy.of(item, item.mediaVersions!.single), client);
-
-        expect(media.kind, owp.MediaKind.video);
-        expect(media.ids, isEmpty);
-        expect(media.file?.name, 'Birthday 2019.mp4');
-      });
-    });
-  }
 
   group('length', () {
     test('a version without its own length among several has none: the player length is used', () async {

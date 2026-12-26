@@ -132,7 +132,7 @@ void main() {
       wrap(
         MobileNavigationRail(
           tabs: tabs,
-          selectedTab: NavigationTabId.downloads,
+          selectedTab: NavigationTabId.discover,
           showLabels: true,
           onDestinationSelected: (_) {},
           isOffline: true,
@@ -149,7 +149,7 @@ void main() {
       wrap(
         MobileNavigationRail(
           tabs: tabs,
-          selectedTab: NavigationTabId.downloads,
+          selectedTab: NavigationTabId.discover,
           showLabels: true,
           onDestinationSelected: (_) {},
           isOffline: true,

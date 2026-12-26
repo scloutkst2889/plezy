@@ -18,7 +18,6 @@ import '../../../mpv/mpv.dart';
 import '../../../media/media_source_info.dart';
 import '../../../providers/playback_state_provider.dart';
 import '../../../services/settings_service.dart';
-import '../../../services/download_storage_service.dart';
 import '../../../utils/formatters.dart';
 import '../../../utils/player_utils.dart';
 import '../../../utils/provider_extensions.dart';
@@ -470,10 +469,6 @@ class ContentStripState extends State<ContentStrip> {
           itemBuilder: (context, index, itemKey) {
             final chapter = widget.chapters[index];
 
-            final localThumbPath = widget.serverId != null && chapter.thumb != null
-                ? DownloadStorageService.instance.getArtworkPathSync(ServerId(widget.serverId!), chapter.thumb!)
-                : null;
-
             final VoidCallback? onTap = widget.canControl
                 ? () => unawaited(_handleChapterTap(chapter.startTime))
                 : null;
@@ -487,7 +482,6 @@ class ContentStripState extends State<ContentStrip> {
                     ? _buildStripThumbnail(
                         client: _tryGetClient(context, serverIdOrNull(widget.serverId)),
                         imagePath: chapter.thumb,
-                        localFilePath: localThumbPath,
                         isTablet: isTablet,
                       )
                     : null,

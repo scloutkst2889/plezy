@@ -11,19 +11,16 @@ import '../../media/stepped_seek.dart';
 import '../../mpv/mpv.dart';
 import '../../media/media_source_info.dart';
 import '../../services/fullscreen_state_manager.dart';
-import '../../services/live_seek_accumulator.dart';
 import '../../services/scrub_preview_source.dart';
 import '../../services/video_volume_controller.dart';
 import '../../utils/desktop_window_padding.dart';
 import '../../utils/platform_detector.dart';
 import '../../utils/formatters.dart';
 import '../../i18n/strings.g.dart';
-import '../../models/livetv_capture_buffer.dart';
 import 'models/track_controls_state.dart';
 import 'player_chrome_controller.dart';
 import 'widgets/content_strip.dart';
 import 'widgets/content_strip_panel.dart';
-import 'widgets/live_timeline_bar.dart';
 import 'widgets/first_frame_guard.dart';
 import 'widgets/finish_time_builder.dart';
 import 'widgets/play_pause_stream_builder.dart';
@@ -75,17 +72,6 @@ class DesktopVideoControls extends StatefulWidget {
   final ScrubFrame? Function(Duration time)? thumbnailDataBuilder;
 
   final String? liveChannelName;
-
-  // Live TV time-shift
-  final CaptureBuffer? captureBuffer;
-  final bool isAtLiveEdge;
-  final int Function(Duration position)? liveEpochForPosition;
-  final ValueChanged<int>? onLiveSeek;
-
-  /// Relative live-TV skip entry point (delta seconds); the parent accumulates
-  /// and debounces, and reports back the seconds it actually applied.
-  final LiveSeekBy? onLiveSeekBy;
-  final VoidCallback? onJumpToLive;
 
   /// Whether to use dpad navigation for content strip (TV or keyboard nav mode)
   final bool useDpadNavigation;
@@ -142,12 +128,6 @@ class DesktopVideoControls extends StatefulWidget {
     this.hasFirstFrame,
     this.thumbnailDataBuilder,
     this.liveChannelName,
-    this.captureBuffer,
-    this.isAtLiveEdge = true,
-    this.liveEpochForPosition,
-    this.onLiveSeek,
-    this.onLiveSeekBy,
-    this.onJumpToLive,
     required this.useDpadNavigation,
     this.serverId,
     this.showQueueTab = false,
@@ -176,7 +156,6 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
   late final FocusNode _skipForwardFocusNode;
   late final FocusNode _nextChapterFocusNode;
   late final FocusNode _nextItemFocusNode;
-  late final FocusNode _goToLiveFocusNode;
   late final FocusNode _timelineFocusNode;
 
   late final FocusNode _volumeFocusNode;
@@ -214,7 +193,6 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
     _skipForwardFocusNode = FocusNode(debugLabel: 'SkipForward');
     _nextChapterFocusNode = FocusNode(debugLabel: 'NextChapter');
     _nextItemFocusNode = FocusNode(debugLabel: 'NextItem');
-    _goToLiveFocusNode = FocusNode(debugLabel: 'GoToLive');
     _timelineFocusNode = FocusNode(debugLabel: 'Timeline');
     _volumeFocusNode = FocusNode(debugLabel: 'Volume');
 
@@ -229,7 +207,6 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
       _skipForwardFocusNode,
       _nextChapterFocusNode,
       _nextItemFocusNode,
-      _goToLiveFocusNode,
     ];
     _bindChapterLabelStreams();
     widget.chromeController?.addListener(_onChromeControllerChanged);
@@ -286,7 +263,6 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
     _skipForwardFocusNode.dispose();
     _nextChapterFocusNode.dispose();
     _nextItemFocusNode.dispose();
-    _goToLiveFocusNode.dispose();
     _timelineFocusNode.dispose();
     _volumeFocusNode.dispose();
     for (final node in _trackControlFocusNodes) {
@@ -573,17 +549,6 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
       final isForward = key == LogicalKeyboardKey.arrowRight;
       final effectiveMultiplier = event is KeyRepeatEvent ? steppedSeekMultiplier(_seekRepeatCount) : 1.0;
 
-      // Live TV: relative epoch-based seeking via the parent accumulator, which
-      // coalesces a rapid/held burst into one transcode re-open (#1253). The
-      // acceleration multiplier still grows the per-press step; the accumulator
-      // sums them.
-      if (_isLive && widget.onLiveSeekBy != null) {
-        final stepSeconds = (widget.seekTimeSmall * effectiveMultiplier).clamp(1, 300).round();
-        widget.onLiveSeekBy!(isForward ? stepSeconds : -stepSeconds);
-        widget.onFocusActivity?.call();
-        return KeyEventResult.handled;
-      }
-
       if (duration.inMilliseconds <= 0) return KeyEventResult.handled;
 
       final baseStepMs = widget.seekTimeSmall * 1000;
@@ -703,7 +668,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
               onStartAutoHide: widget.onStartAutoHide,
             ),
           ),
-          if (_isLive && (widget.captureBuffer == null || widget.isAtLiveEdge)) ...[
+          if (_isLive) ...[
             const SizedBox(width: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -727,20 +692,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
       child: Column(
         children: [
-          if (_isLive && widget.captureBuffer != null) ...[
-            LiveTimelineBar(
-              player: widget.player,
-              captureBuffer: widget.captureBuffer!,
-              epochForPosition: widget.liveEpochForPosition!,
-              isAtLiveEdge: widget.isAtLiveEdge,
-              onSeekEnd: widget.onLiveSeek,
-              horizontalLayout: true,
-              focusNode: _timelineFocusNode,
-              onKeyEvent: _handleTimelineKeyEvent,
-              onFocusChange: _onFocusChange,
-              enabled: canInteract,
-            ),
-          ] else if (!_isLive) ...[
+          if (!_isLive) ...[
             VideoTimelineBar(
               player: widget.player,
               chapters: widget.chapters,
@@ -797,7 +749,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
                     },
                   ),
                 ],
-                if (!_isLive || widget.captureBuffer != null) ...[
+                if (!_isLive) ...[
                   // Skip backward
                   Opacity(
                     opacity: _canControl ? 1.0 : 0.5,
@@ -827,7 +779,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
                     },
                   ),
                 ),
-                if (!_isLive || widget.captureBuffer != null) ...[
+                if (!_isLive) ...[
                   // Skip forward
                   Opacity(
                     opacity: _canControl ? 1.0 : 0.5,
@@ -880,22 +832,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
                 // instead of overflowing the row.
                 // VOD: finish time, faded when too narrow.
                 if (_isLive)
-                  Expanded(
-                    child: widget.captureBuffer != null && !widget.isAtLiveEdge && widget.onJumpToLive != null
-                        ? Align(
-                            alignment: AlignmentDirectional.centerStart,
-                            child: _buildFocusableButton(
-                              focusNode: _goToLiveFocusNode,
-                              index: 7,
-                              icon: Symbols.fiber_manual_record_rounded,
-                              iconSize: 12,
-                              label: t.liveTv.goToLive,
-                              onPressed: _canControl ? widget.onJumpToLive : null,
-                              semanticLabel: t.liveTv.goToLive,
-                            ),
-                          )
-                        : const SizedBox.shrink(),
-                  )
+                  const Expanded(child: SizedBox.shrink())
                 else
                   Expanded(
                     child: FinishTimeBuilder(

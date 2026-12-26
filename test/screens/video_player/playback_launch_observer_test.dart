@@ -18,7 +18,6 @@ import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/screens/video_player_screen.dart';
 import 'package:plezy/services/music/music_playback_service.dart';
-import 'package:plezy/services/download_storage_service.dart';
 import 'package:plezy/services/offline_watch_sync_service.dart';
 import 'package:plezy/services/episode_navigation_service.dart';
 import 'package:plezy/services/playback_initialization_types.dart';
@@ -53,18 +52,15 @@ void main() {
   setUp(() async {
     resetSharedPreferencesForTest();
     SettingsService.resetForTesting();
-    DownloadStorageService.resetForTesting();
     await SettingsService.getInstance();
     tmpRoot = await Directory.systemTemp.createTemp('playback_launch_observer_test_');
     previousPathProvider = PathProviderPlatform.instance;
     PathProviderPlatform.instance = FakePathProvider(tmpRoot);
-    await DownloadStorageService.instance.initialize(SettingsService.instance);
     db = AppDatabase.forTesting(NativeDatabase.memory());
   });
 
   tearDown(() async {
     await db.close();
-    DownloadStorageService.resetForTesting();
     SettingsService.resetForTesting();
     PathProviderPlatform.instance = previousPathProvider;
     if (await tmpRoot.exists()) {
@@ -198,7 +194,7 @@ void main() {
         expect(observer.snapshot(), containsPair('item', containsPair('itemId', 'observed')));
         screen.key.currentState!.debugCommitAdjacentEpisodesForTesting(
           AdjacentEpisodes(
-            next: testMediaItem(id: 'next', serverId: 'srv-1', backend: MediaBackend.jellyfin),
+            next: testMediaItem(id: 'next', serverId: 'srv-1', backend: MediaBackend.plex),
             nextStatus: QueueNavigationStatus.found,
             previousStatus: QueueNavigationStatus.boundary,
           ),
@@ -280,7 +276,7 @@ Future<({GlobalKey<VideoPlayerScreenState> key, GlobalKey<NavigatorState> naviga
     VideoPlayerRoute(
       builder: (_) => VideoPlayerScreen(
         key: key,
-        metadata: testMediaItem(id: 'observed', serverId: 'srv-1', backend: MediaBackend.jellyfin),
+        metadata: testMediaItem(id: 'observed', serverId: 'srv-1', backend: MediaBackend.plex),
         selectedQualityPreset: TranscodeQualityPreset.original,
         selectedAudioStreamId: 1,
         launchObserver: observer,
@@ -388,9 +384,9 @@ class _ObservedClient with PlaybackReportRecorder implements MediaServerClient {
   @override
   String get serverName => 'Server';
   @override
-  MediaBackend get backend => MediaBackend.jellyfin;
+  MediaBackend get backend => MediaBackend.plex;
   @override
-  ServerCapabilities get capabilities => ServerCapabilities.jellyfin;
+  ServerCapabilities get capabilities => ServerCapabilities.plex;
   @override
   double get watchedThreshold => 0.9;
   @override

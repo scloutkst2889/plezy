@@ -20,8 +20,6 @@ import 'package:plezy/profiles/active_profile_provider.dart';
 import 'package:plezy/screens/collection_detail_screen.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/screens/libraries/tabs/library_collections_tab.dart';
-import 'package:plezy/services/jellyfin_api_cache.dart';
-import 'package:plezy/services/jellyfin_client.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/settings_service.dart';
@@ -35,27 +33,18 @@ import 'package:plezy/widgets/overlay_sheet.dart';
 import 'package:provider/provider.dart';
 
 import '../../test_helpers/backend_client_fixtures.dart';
-import '../../test_helpers/download_fixtures.dart';
 import '../../test_helpers/library_tab_scaffold.dart';
 import '../../test_helpers/multi_server_fixtures.dart';
 import '../../test_helpers/prefs.dart';
 import '../../test_helpers/profile_stack.dart';
 
 final _serverId = ServerId('collection-server');
-final _jellyfinServerId = ServerId('jellyfin-collection-server');
 final _musicLibrary = MediaLibrary(
   id: 'music',
   backend: MediaBackend.plex,
   title: 'Music',
   kind: MediaKind.artist,
   serverId: _serverId,
-);
-final _jellyfinMusicLibrary = MediaLibrary(
-  id: 'music-library',
-  backend: MediaBackend.jellyfin,
-  title: 'Music',
-  kind: MediaKind.artist,
-  serverId: _jellyfinServerId,
 );
 final _movieLibrary = MediaLibrary(
   id: 'movies',
@@ -90,20 +79,6 @@ void main() {
     expect(layout.shape, CardShape.square);
     expect(layout.fullBleedImage, isFalse);
     expect(tester.widget<FocusableMediaCard>(find.byType(FocusableMediaCard)).cardShapeOverride, CardShape.square);
-  });
-
-  testWidgets('Jellyfin video collections keep poster geometry when opened from a music library', (tester) async {
-    final harness = _CollectionHarness.jellyfin();
-    addTearDown(harness.dispose);
-    TvDetectionService.debugSetAppleTVOverride(true);
-    await SettingsService.instance.write(SettingsService.tvFullCardLayout, true);
-
-    await _pumpTab(tester, harness: harness, library: _jellyfinMusicLibrary);
-
-    final layout = tester.widget<MediaCardSliverLayout>(find.byType(MediaCardSliverLayout));
-    expect(layout.shape, isNull);
-    expect(layout.fullBleedImage, isTrue);
-    expect(tester.widget<FocusableMediaCard>(find.byType(FocusableMediaCard)).cardShapeOverride, isNull);
   });
 
   testWidgets('a server push repopulates the collections grid in place (#1646)', (tester) async {
@@ -321,12 +296,9 @@ Future<void> _pumpTab(
   bool isActive = false,
   ProfileStack? profileStack,
 }) async {
-  final downloads = NoSyncRulesDownloadProvider();
-  addTearDown(downloads.dispose);
   await pumpLibraryTab(
     tester,
     provider: harness.provider,
-    downloads: downloads,
     tab: profileStack == null
         ? LibraryCollectionsTab(library: library, suppressAutoFocus: true, isActive: isActive, onBack: onBack ?? () {})
         : ChangeNotifierProvider<ActiveProfileProvider>.value(
@@ -472,36 +444,6 @@ class _CollectionHarness {
           200,
           headers: {'content-type': 'application/json'},
         );
-      }),
-    );
-    return _CollectionHarness._(database: database, client: client);
-  }
-
-  factory _CollectionHarness.jellyfin() {
-    final database = AppDatabase.forTesting(NativeDatabase.memory());
-    JellyfinApiCache.initialize(database);
-    final client = JellyfinClient.forTesting(
-      connection: testJellyfinConnection(machineId: _jellyfinServerId),
-      httpClient: MockClient((request) async {
-        if (request.url.path == '/Items') {
-          return http.Response(
-            jsonEncode({
-              'TotalRecordCount': 1,
-              'Items': [
-                {
-                  'Id': 'video-collection-1',
-                  'Name': 'Movie Collection',
-                  'Type': 'BoxSet',
-                  'MediaType': 'Video',
-                  'ParentId': 'boxsets-root',
-                },
-              ],
-            }),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        return http.Response('not found', 404);
       }),
     );
     return _CollectionHarness._(database: database, client: client);

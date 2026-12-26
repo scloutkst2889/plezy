@@ -25,7 +25,7 @@ void main() {
 
   final movie = testMediaItem(
     id: 'movie_1',
-    backend: MediaBackend.jellyfin,
+    backend: MediaBackend.plex,
     kind: MediaKind.movie,
     title: 'James Bond 007 jagt Dr. No',
     year: 1962,
@@ -33,7 +33,7 @@ void main() {
   // No year, subtitle or parent: the card has no caption line to render.
   final captionless = testMediaItem(
     id: 'movie_2',
-    backend: MediaBackend.jellyfin,
+    backend: MediaBackend.plex,
     kind: MediaKind.movie,
     title: 'Untitled',
   );

@@ -4,29 +4,21 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:plezy/connection/connection.dart';
 import 'package:plezy/database/app_database.dart';
+import 'package:plezy/media/ids.dart';
+import 'package:plezy/media/media_backend.dart';
 import 'package:plezy/media/media_item.dart';
 import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/media/media_version.dart';
-import 'package:plezy/services/jellyfin_api_cache.dart';
-import 'package:plezy/services/jellyfin_client.dart';
+import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/utils/media_version_resolver.dart';
 
-JellyfinConnection _conn() => JellyfinConnection(
-  id: 'srv-1/user-1',
-  baseUrl: 'https://jf.example.com',
-  serverName: 'Home',
-  serverMachineId: 'srv-1',
-  userId: 'user-1',
-  userName: 'edde',
-  accessToken: 'tok-abc',
-  deviceId: 'dev-xyz',
-  createdAt: DateTime.fromMillisecondsSinceEpoch(0),
-);
+import '../test_helpers/backend_client_fixtures.dart';
+import '../test_helpers/media_items.dart';
 
-MediaItem _item({List<MediaVersion>? mediaVersions}) => MediaItem.jellyfin(
+MediaItem _item({List<MediaVersion>? mediaVersions}) => testMediaItem(
   id: 'movie-1',
+  backend: MediaBackend.plex,
   kind: MediaKind.movie,
   title: 'Movie',
   mediaVersions: mediaVersions,
@@ -41,7 +33,7 @@ void main() {
 
   setUp(() {
     db = AppDatabase.forTesting(NativeDatabase.memory());
-    JellyfinApiCache.initialize(db);
+    PlexApiCache.initialize(db);
   });
 
   tearDown(() async {
@@ -51,31 +43,43 @@ void main() {
   group('resolveMediaVersions', () {
     test('fetches full metadata when the browse row has no versions', () async {
       final requests = <Uri>[];
-      final client = JellyfinClient.forTesting(
-        connection: _conn(),
+      final client = testPlexClient(
+        serverId: ServerId('srv-1'),
         httpClient: MockClient((request) async {
           requests.add(request.url);
           return http.Response(
             jsonEncode({
-              'Id': 'movie-1',
-              'Name': 'Movie',
-              'Type': 'Movie',
-              'MediaSources': [
-                {
-                  'Id': 'src-1080',
-                  'Container': 'mkv',
-                  'MediaStreams': [
-                    {'Type': 'Video', 'Codec': 'h264', 'Height': 1080, 'Width': 1920},
-                  ],
-                },
-                {
-                  'Id': 'src-4k',
-                  'Container': 'mkv',
-                  'MediaStreams': [
-                    {'Type': 'Video', 'Codec': 'hevc', 'Height': 2160, 'Width': 3840},
-                  ],
-                },
-              ],
+              'MediaContainer': {
+                'size': 1,
+                'Metadata': [
+                  {
+                    'ratingKey': 'movie-1',
+                    'key': '/library/metadata/movie-1',
+                    'type': 'movie',
+                    'title': 'Movie',
+                    'Media': [
+                      {
+                        'id': 1080,
+                        'container': 'mkv',
+                        'videoResolution': '1080',
+                        'videoCodec': 'h264',
+                        'Part': [
+                          {'id': 1, 'key': '/library/parts/1/file.mkv', 'container': 'mkv'},
+                        ],
+                      },
+                      {
+                        'id': 2160,
+                        'container': 'mkv',
+                        'videoResolution': '4k',
+                        'videoCodec': 'hevc',
+                        'Part': [
+                          {'id': 2, 'key': '/library/parts/2/file.mkv', 'container': 'mkv'},
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
             }),
             200,
             headers: {'content-type': 'application/json'},
@@ -86,16 +90,15 @@ void main() {
 
       final versions = await resolveMediaVersions(_item(), client);
 
-      expect(versions.map((version) => version.id), ['src-1080', 'src-4k']);
+      expect(versions.map((version) => version.id), ['1080', '2160']);
       expect(requests, hasLength(1));
-      expect(requests.single.path, '/Users/user-1/Items/movie-1');
-      expect(requests.single.queryParameters['Fields'], contains('MediaSources'));
+      expect(requests.single.path, '/library/metadata/movie-1');
     });
 
     test('uses inline versions without fetching full metadata', () async {
       var requested = false;
-      final client = JellyfinClient.forTesting(
-        connection: _conn(),
+      final client = testPlexClient(
+        serverId: ServerId('srv-1'),
         httpClient: MockClient((request) async {
           requested = true;
           return http.Response('unexpected', 500);
@@ -112,8 +115,8 @@ void main() {
 
     test('uses fallback versions without fetching full metadata', () async {
       var requested = false;
-      final client = JellyfinClient.forTesting(
-        connection: _conn(),
+      final client = testPlexClient(
+        serverId: ServerId('srv-1'),
         httpClient: MockClient((request) async {
           requested = true;
           return http.Response('unexpected', 500);
@@ -129,8 +132,8 @@ void main() {
     });
 
     test('returns an empty list when detail lookup fails', () async {
-      final client = JellyfinClient.forTesting(
-        connection: _conn(),
+      final client = testPlexClient(
+        serverId: ServerId('srv-1'),
         httpClient: MockClient((request) async => http.Response('server error', 500)),
       );
       addTearDown(client.close);

@@ -142,7 +142,7 @@ Future<MediaItem?> _pickContinueWatchingCopy(BuildContext context, List<MediaIte
     final library = copy.libraryTitle;
     return [
       if (showEpisode && copy.isEpisode) ?formatSeasonEpisodeLabel(copy.parentIndex, copy.index),
-      library ?? copy.serverName ?? copy.backend.dialect?.productName ?? 'Plex',
+      library ?? copy.serverName ?? 'Plex',
       ?libraryCopyQualityLabel(copy),
       if (showServer && library != null) ?copy.serverName,
     ].join(' • ');

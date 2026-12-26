@@ -88,7 +88,6 @@ extension _VideoPlayerWatchTogetherMethods on VideoPlayerScreenState {
   /// back to the room as the user's press.
   PlayerCommands _watchTogetherCommands(Player currentPlayer) => PlayerCommands(
     play: () async {
-      if (!automotivePlaybackAllowedNow()) throw StateError('playback is restricted while driving');
       if (_playbackHeldForProfileSelection) throw StateError('playback is held for profile selection');
       await _playWithPlaybackIntent(currentPlayer);
     },

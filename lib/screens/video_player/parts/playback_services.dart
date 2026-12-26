@@ -106,7 +106,6 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
     // This request is proven: a later in-place switch that fails restores it.
     _workingOpenRequest = _currentOpenRequest;
     _http503Watchdog.disarm();
-    unawaited(Sentry.addBreadcrumb(Breadcrumb(message: 'First frame ready', category: 'player')));
     final progressTracker = _progressTracker;
     if (progressTracker != null && currentPlayer.state.isActive) {
       unawaited(progressTracker.sendProgress('playing'));
@@ -234,30 +233,11 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
       }
     }
 
-    if (widget.isLive) {
-      _playerStreamSubscriptions.add(
-        currentPlayer.streams.sourceReady.listen((source) {
-          if (!mounted || player != currentPlayer) return;
-          if (_live.calibrateClockSource(source)) {
-            _setPlayerState(() {});
-          }
-        }),
-      );
-      _playerStreamSubscriptions.add(
-        currentPlayer.streams.sourceFailed.listen((source) {
-          if (!mounted || player != currentPlayer) return;
-          _live.failClockSource(source);
-          _setPlayerState(() {});
-        }),
-      );
-    }
-
     _playerStreamSubscriptions.add(
       currentPlayer.streams.playbackRestart.listen((_) async {
         if (!mounted || player != currentPlayer) return;
         _lastLogError = null;
         _fatalHttpStatuses.clear();
-        _resetLiveLadderOnPlaybackRestart();
         await _markFirstFrameReady(currentPlayer, settingsService);
       }),
     );
@@ -338,7 +318,6 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
     }
     if (!mounted || _shuttingDown) return;
 
-    _stopLiveTimelineUpdates();
     _detachPipStateListener();
     _clearAutoPipEnteringCallback();
     final pipInitialized = _pipInitialized;
@@ -386,10 +365,7 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
 
     if (progressTracker != null) {
       try {
-        await Future.wait<void>([
-          DiscordRPCService.instance.stopPlayback(),
-          TrackerCoordinator.instance.stopPlayback(),
-        ]);
+        await TrackerCoordinator.instance.stopPlayback();
       } catch (e, st) {
         appLogger.w('Failed to stop scrobblers during initialization rollback', error: e, stackTrace: st);
       }
@@ -446,11 +422,6 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
     // every connected service. Both accept the neutral [MediaServerClient]; null
     // short-circuits cleanly.
     if (mediaClient != null) {
-      // Discord renders a timeline the live placeholder does not have; the
-      // tracker coordinator takes the live decision itself.
-      if (!widget.isLive) {
-        unawaited(DiscordRPCService.instance.startPlayback(metadata, mediaClient));
-      }
       unawaited(TrackerCoordinator.instance.startPlayback(metadata, mediaClient, isLive: widget.isLive));
     }
   }
@@ -575,13 +546,9 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
     // already carries the live capability policy. Only the steps that cannot
     // serve a live stream are gated, so a live screen cannot silently skip a
     // per-item service added here later.
-    if (widget.isLive) _startLiveTimelineUpdates();
-
     // Get a live reporting client when possible. Downloaded/local playback
     // still uses this path when the server is reachable.
     final mediaClient = _playbackContext?.reportingClient ?? _getOnlineMediaServerClient(context);
-    // Live never reports progress, so it neither queues offline updates nor
-    // needs the provider that owns them.
     final offlineWatchService = widget.isLive ? null : context.read<OfflineWatchSyncService>();
 
     // Initialize media controls manager (must exist before the per-item
@@ -645,26 +612,11 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
           position: position,
           speed: currentPlayer.state.rate,
         );
-        // Live reports through [_sendLiveTimeline] alone; Discord and the
-        // trackers were never started for it.
         if (widget.isLive) return;
-        DiscordRPCService.instance.updatePosition(position);
         TrackerCoordinator.instance.updatePosition(position);
-        // Keep the trackers' known duration current — mpv only emits on the
-        // duration stream once per load, but this is cheap and avoids an extra
-        // listener.
         TrackerCoordinator.instance.updateDuration(currentPlayer.state.duration);
       }),
     );
-
-    if (!widget.isLive) {
-      // Listen to playback rate changes for Discord Rich Presence
-      _mediaControlSubscriptions.add(
-        currentPlayer.streams.rate.listen((rate) {
-          DiscordRPCService.instance.updatePlaybackSpeed(rate);
-        }),
-      );
-    }
 
     _mediaControlSubscriptions.add(
       currentPlayer.streams.seekable.listen((_) {
@@ -696,8 +648,7 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
       // playback-intent wrappers below, so `onPause` can never be denied: a
       // gated `canControlPlayback` would make the router swallow `PauseEvent`.
       canControlPlayback: _canControlPlayback,
-      canNavigateMediaItems: () =>
-          _canNavigateMediaItems() && automotivePlaybackAllowedNow() && !_playbackHeldForProfileSelection,
+      canNavigateMediaItems: () => _canNavigateMediaItems() && !_playbackHeldForProfileSelection,
       onPlay: () {
         final currentPlayer = player;
         if (currentPlayer == null) return;
@@ -766,29 +717,8 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
       _lastPlaybackPauseAt = DateTime.now();
     }
 
-    if (isPlaying && !automotivePlaybackAllowedNow()) {
-      // Native audio-focus regain resumes the platform player directly
-      // (ExoPlayer's AudioFocusManager, mpv's resumeAfterAudioFocusGain), so it
-      // never passes through the Dart playback-intent wrappers. Last line of
-      // defence for `DD-2`: audio must not resume while the vehicle restricts
-      // the app. Also catches any async open that raced the lifecycle pause.
-      appLogger.w('Playback started while Android Automotive UX restrictions are active; pausing');
-      Sentry.addBreadcrumb(
-        Breadcrumb(message: 'Blocked automotive restricted playback start', category: 'player.driver_distraction'),
-      );
-      final currentPlayer = player;
-      if (currentPlayer != null) {
-        _dispatchPlaybackIntent(_pauseWithPlaybackIntent(currentPlayer), source: 'Automotive restriction');
-      }
-      unawaited(_wakelockController.setEnabled(false));
-      return;
-    }
-
     if (isPlaying && _mediaControls.suspendedForTvBackground) {
       appLogger.w('Playback started while Android TV background media controls are suspended; pausing');
-      Sentry.addBreadcrumb(
-        Breadcrumb(message: 'Blocked TV background playback start', category: 'player.media_controls'),
-      );
       final currentPlayer = player;
       if (currentPlayer != null) {
         _dispatchPlaybackIntent(_pauseWithPlaybackIntent(currentPlayer), source: 'TV background');
@@ -829,12 +759,10 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
     // Update OS media controls playback state
     _mediaControls.pushPlaybackState();
 
-    // Update Discord Rich Presence + real-time trackers
+    // Update real-time trackers
     if (isPlaying) {
-      DiscordRPCService.instance.resumePlayback();
       TrackerCoordinator.instance.resumePlayback();
     } else {
-      DiscordRPCService.instance.pausePlayback();
       TrackerCoordinator.instance.pausePlayback();
     }
 

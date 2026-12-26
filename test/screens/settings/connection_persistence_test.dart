@@ -113,16 +113,12 @@ class _NoTimerPlexHomeService extends PlexHomeService {
   Future<void> reloadFromStorage() async {}
 }
 
-JellyfinConnection _connection({String token = 'opaque-token-current', String userName = 'Fixture User'}) {
-  return JellyfinConnection(
-    id: 'fixture-machine/fixture-user',
-    baseUrl: 'https://media.invalid',
-    serverName: 'Fixture Server',
-    serverMachineId: 'fixture-machine',
-    userId: 'fixture-user',
-    userName: userName,
-    accessToken: token,
-    deviceId: 'fixture-device',
+PlexAccountConnection _connection({String token = 'opaque-token-current', String userName = 'Fixture User'}) {
+  return PlexAccountConnection(
+    id: 'plex.fixture',
+    accountToken: token,
+    clientIdentifier: 'fixture-device',
+    accountLabel: userName,
     createdAt: DateTime.utc(2026, 1, 2),
   );
 }
@@ -142,12 +138,12 @@ Future<Object?> _runProvisioning(WidgetTester tester, Future<void> Function() co
   });
 }
 
-ProfileConnection _join(Profile profile, JellyfinConnection connection) {
+ProfileConnection _join(Profile profile, PlexAccountConnection connection) {
   return ProfileConnection(
     profileId: profile.id,
     connectionId: connection.id,
-    userToken: connection.accessToken,
-    userIdentifier: connection.userId,
+    userToken: connection.accountToken,
+    userIdentifier: 'fixture-user',
     tokenAcquiredAt: DateTime.utc(2026, 1, 2),
   );
 }
@@ -217,7 +213,7 @@ void main() {
     );
   }
 
-  Future<void> expectEmptyAttempt(Profile profile, JellyfinConnection connection) async {
+  Future<void> expectEmptyAttempt(Profile profile, PlexAccountConnection connection) async {
     expect(await _hasProfile(db, profile.id), isFalse);
     expect(await ConnectionRegistry(db).get(connection.id), isNull);
     expect(await ProfileConnectionRegistry(db).get(profile.id, connection.id), isNull);
@@ -324,9 +320,9 @@ void main() {
     );
     expect(error, isA<_AfterStatementFailure>());
 
-    final restored = await tester.runAsync(() => ConnectionRegistry(db).get(priorConnection.id)) as JellyfinConnection;
-    expect(restored.accessToken, priorConnection.accessToken);
-    expect(restored.userName, priorConnection.userName);
+    final restored = await tester.runAsync(() => ConnectionRegistry(db).get(priorConnection.id)) as PlexAccountConnection;
+    expect(restored.accountToken, priorConnection.accountToken);
+    expect(restored.accountLabel, priorConnection.accountLabel);
     expect(await _hasProfile(db, target.id), isTrue);
     expect(await ProfileConnectionRegistry(db).get(target.id, priorConnection.id), isNull);
     expect(storage.getActiveProfileId(), target.id);
@@ -404,9 +400,9 @@ void main() {
     );
     expect(error, isA<_AfterStatementFailure>());
 
-    final restored = await tester.runAsync(() => ConnectionRegistry(db).get(priorConnection.id)) as JellyfinConnection;
-    expect(restored.accessToken, priorConnection.accessToken);
-    expect(restored.userName, priorConnection.userName);
+    final restored = await tester.runAsync(() => ConnectionRegistry(db).get(priorConnection.id)) as PlexAccountConnection;
+    expect(restored.accountToken, priorConnection.accountToken);
+    expect(restored.accountLabel, priorConnection.accountLabel);
     expect(await _hasProfile(db, newProfile.id), isFalse);
     expect(await ProfileConnectionRegistry(db).get(newProfile.id, priorConnection.id), isNull);
     expect(storage.getProfileLastUsed(newProfile.id), isNull);

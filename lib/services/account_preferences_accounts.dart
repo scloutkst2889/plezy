@@ -57,15 +57,6 @@ AccountPreferenceResolution resolveAccountPreferenceAccounts({
     if (row.profileId != profile.id) continue;
     final connection = byId[row.connectionId];
     final account = switch (connection) {
-      JellyfinConnection() => AccountPreferenceAccount(
-        target: AccountPreferenceTarget(
-          ref: AccountRef.mediaBrowser(backend: connection.kind, connectionId: connection.id),
-          label: connection.displayLabel,
-          subtitle: connection.displaySubtitle,
-          isDefaultConnection: row.isDefault,
-        ),
-        connection: connection,
-      ),
       PlexAccountConnection() => _resolvePlexAccount(
         profile: profile,
         isPlexHomeProfile: isPlexHomeProfile,

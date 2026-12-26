@@ -142,7 +142,7 @@ void main() {
     });
 
     test('plays the On Deck episode of a show, else its first regular episode', () async {
-      final client = _Client('s1', backend: MediaBackend.jellyfin)
+      final client = _Client('s1', backend: MediaBackend.plex)
         ..items['show'] = _item('show', MediaKind.show, 's1')
         ..descendants['show'] = [
           _item('special', MediaKind.episode, 's1', season: 0, episode: 1),
@@ -213,7 +213,7 @@ void main() {
   group('a link to a catalogue title', () {
     test('resumes the copy of a movie watched last, across servers and backends', () async {
       final plex = _Client('plex')..items['p'] = _item('p', MediaKind.movie, 'plex', lastViewedAt: 100);
-      final jelly = _Client('jelly', backend: MediaBackend.jellyfin)
+      final jelly = _Client('jelly', backend: MediaBackend.plex)
         ..items['j'] = _item('j', MediaKind.movie, 'jelly', lastViewedAt: 200);
       servers
         ..add(plex)

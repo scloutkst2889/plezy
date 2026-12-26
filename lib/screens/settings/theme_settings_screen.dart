@@ -19,9 +19,10 @@ import '../../widgets/overlay_sheet.dart';
 import '../../widgets/palette_swatch.dart';
 import '../../widgets/settings_page.dart';
 import '../../widgets/settings_section.dart';
-import '../../widgets/supporter_sheet.dart';
 import 'custom_theme_editor_screen.dart';
 import 'settings_utils.dart';
+
+Future<void> _noopSupporterSheet(BuildContext _) async {}
 
 const _builtIns = [
   settings.ThemeMode.system,
@@ -50,7 +51,7 @@ const _perksCompiled = supporterBuildMode != SupporterMode.off || !kReleaseMode;
 /// A pick applies at once, so the screen itself previews it. A locked perk
 /// opens the Supporter sheet first and applies only if that unlocked it.
 class ThemeSettingsScreen extends StatelessWidget {
-  const ThemeSettingsScreen({super.key, this.openSupporterSheet = showSupporterSheet});
+  const ThemeSettingsScreen({super.key, this.openSupporterSheet = _noopSupporterSheet});
 
   /// Offers the Supporter purchase for a locked perk and completes when the
   /// sheet closes.

@@ -6,17 +6,13 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../focus/focus_theme.dart';
 import '../focus/focusable_wrapper.dart';
 import '../mixins/context_menu_tap_mixin.dart';
-import '../models/download_models.dart';
-import '../providers/download_provider.dart';
 import '../providers/watch_state_store.dart';
-import 'package:provider/provider.dart';
 
 import '../services/settings_service.dart';
 import 'settings_builder.dart';
 import '../media/media_item.dart';
 import '../media/media_item_types.dart';
 import '../widgets/collapsible_text.dart';
-import '../widgets/download_status_icon.dart';
 import '../widgets/watched_indicator.dart';
 import '../widgets/optimized_media_image.dart';
 import '../utils/platform_detector.dart';
@@ -226,39 +222,12 @@ class _EpisodeCardState extends State<EpisodeCard> with ContextMenuTapMixin<Epis
                       child: Column(
                         crossAxisAlignment: .start,
                         children: [
-                          Selector<DownloadProvider, _DownloadSlice>(
-                            selector: (_, p) =>
-                                _DownloadSlice.from(p.getProgress(episode.globalKey), p.isQueueing(episode.globalKey)),
-                            builder: (context, slice, _) {
-                              Widget? downloadStatusIcon;
-
-                              // Only show download status in online mode
-                              if (!widget.isOffline && episode.serverId != null) {
-                                final status = slice.status;
-                                final mutedBase = tokens(context).textMuted;
-
-                                if (slice.isQueueing) {
-                                  downloadStatusIcon = DownloadQueueingSpinner(size: 12, color: mutedBase);
-                                } else if (status != null) {
-                                  final iconSize = status == DownloadStatus.downloading ? 14.0 : 12.0;
-                                  downloadStatusIcon = DownloadStatusIcon(
-                                    status: status,
-                                    size: iconSize,
-                                    variant: DownloadStatusIconVariant.muted,
-                                    mutedBase: mutedBase,
-                                    progress: slice.progressPercent,
-                                  );
-                                }
-                                // Note: No icon shown if not downloaded (null)
-                              }
-
+                          Builder(
+                            builder: (context) {
                               final index = episode.index;
-                              // The prefix mirrors the server-provided episode
-                              // number verbatim, including a genuine episode 0.
                               final titleText = index != null ? '$index. ${episode.title!}' : episode.title!;
                               return Row(
                                 children: [
-                                  if (downloadStatusIcon != null) ...[downloadStatusIcon, const SizedBox(width: 8)],
                                   Expanded(
                                     child: Text(
                                       titleText,
@@ -333,29 +302,4 @@ class _EpisodeCardState extends State<EpisodeCard> with ContextMenuTapMixin<Epis
     }
     return const PlaceholderContainer(child: AppIcon(Symbols.movie_rounded, fill: 1, size: 32));
   }
-}
-
-/// Captures only primitives so Selector equality avoids rebuilds on unrelated
-/// download ticks (e.g. other episodes, unused `DownloadProgress` fields).
-class _DownloadSlice {
-  final DownloadStatus? status;
-  final double? progressPercent;
-  final bool isQueueing;
-
-  const _DownloadSlice({required this.status, required this.progressPercent, required this.isQueueing});
-
-  factory _DownloadSlice.from(DownloadProgress? p, bool isQueueing) =>
-      _DownloadSlice(status: p?.status, progressPercent: p?.progressPercent, isQueueing: isQueueing);
-
-  @override
-  bool operator ==(Object other) {
-    if (identical(this, other)) return true;
-    return other is _DownloadSlice &&
-        other.status == status &&
-        other.progressPercent == progressPercent &&
-        other.isQueueing == isQueueing;
-  }
-
-  @override
-  int get hashCode => Object.hash(status, progressPercent, isQueueing);
 }

@@ -11,7 +11,6 @@ import '../media/media_version.dart';
 import '../media/media_version_preference.dart';
 import '../mpv/mpv.dart';
 import '../models/transcode_quality_preset.dart';
-import '../providers/download_provider.dart';
 import '../providers/multi_server_provider.dart';
 import '../providers/watch_state_store.dart';
 import '../watch_together/providers/watch_together_provider.dart';
@@ -28,7 +27,6 @@ import 'app_logger.dart';
 import 'dialogs.dart';
 import 'global_key_utils.dart';
 import 'platform_detector.dart';
-import 'download_version_utils.dart';
 import 'media_version_resolver.dart';
 import 'provider_extensions.dart';
 import 'quality_preset_labels.dart';
@@ -334,33 +332,13 @@ Future<bool?> navigateToVideoPlayer(
   }
   final navigator = Navigator.of(context);
   final sourceRoute = ModalRoute.of(context);
-  final downloadProvider = context.read<DownloadProvider>();
   final launchMusic = launchObserver == null ? null : context.read<MusicPlaybackService>();
-  // Use the manager-routed lookup so Jellyfin items don't trip the
-  // Plex-only client. The player branches on the returned type internally.
   final manager = context.read<MultiServerProvider>().serverManager;
   final offlineWatchService = context.read<OfflineWatchSyncService>();
   final serverId = serverIdOrNull(metadata.serverId);
   final mediaClient = serverId != null && (!isOffline || manager.isClientOnline(serverId))
       ? manager.getClient(serverId)
       : null;
-
-  // Plain Play on a downloaded item must target the version actually on
-  // disk, online too, so the player can open the local copy instead of
-  // streaming it (issue #2466). Only one version can be downloaded per item,
-  // and saved version preferences describe online intent — they may point at
-  // a version that was never downloaded (issue #1440). Explicit caller
-  // selections still win. A Watch Together launch is never retargeted: it
-  // opens the room's file.
-  int? downloadedMediaIndex;
-  String? downloadedMediaSourceId;
-  if ((isOffline || watchTogetherCopy == null) && selectedMediaIndex == null && selectedMediaSourceId == null) {
-    final downloaded = await downloadProvider.getCompletedDownload(metadata.globalKey);
-    if (downloaded != null) {
-      downloadedMediaIndex = downloaded.mediaIndex;
-      downloadedMediaSourceId = downloaded.mediaSourceId;
-    }
-  }
 
   // A launch for the Watch Together room opens the room's file, not this
   // viewer's remembered version.
@@ -369,21 +347,16 @@ Future<bool?> navigateToVideoPlayer(
       : watchTogetherVersionOf(metadata, watchTogetherCopy);
 
   // Saved preferences only apply when nothing explicit is in play — an
-  // explicit caller selection, a downloaded version, or the room's version
-  // must never be second-guessed by a remembered choice.
+  // explicit caller selection or the room's version must never be
+  // second-guessed by a remembered choice.
   ResolvedMediaVersionPreference? savedVersion;
-  if (selectedMediaIndex == null &&
-      selectedMediaSourceId == null &&
-      downloadedMediaIndex == null &&
-      downloadedMediaSourceId == null &&
-      roomVersion == null) {
+  if (selectedMediaIndex == null && selectedMediaSourceId == null && roomVersion == null) {
     savedVersion = await resolveSavedMediaVersionFor(metadata);
   }
   if (!launchCurrent()) return null;
   final preferredVersion = savedVersion;
-  final mediaIndex = selectedMediaIndex ?? downloadedMediaIndex ?? roomVersion?.index ?? preferredVersion?.index ?? 0;
-  final mediaSourceId =
-      selectedMediaSourceId ?? downloadedMediaSourceId ?? roomVersion?.sourceId ?? preferredVersion?.sourceId;
+  final mediaIndex = selectedMediaIndex ?? roomVersion?.index ?? preferredVersion?.index ?? 0;
+  final mediaSourceId = selectedMediaSourceId ?? roomVersion?.sourceId ?? preferredVersion?.sourceId;
 
   final launchIdentity = VideoPlayerLaunchIdentity(
     metadata: metadata,
@@ -425,24 +398,10 @@ Future<bool?> navigateToVideoPlayer(
             launchObserver.mark('blocked', blocker: 'externalPlayerOptionsUnsupported');
             return null;
           }
-          String? videoUrl;
-          // A reachable download of the requested version plays from disk,
-          // online too; anything else streams from the server.
-          if (isOffline || downloadProvider.isDownloaded(metadata.globalKey)) {
-            final videoPath = await downloadProvider.getVideoFilePath(
-              metadata.globalKey,
-              mediaIndex: mediaIndex,
-              mediaSourceId: mediaSourceId,
-            );
-            if (!launchCurrent()) return null;
-            if (videoPath != null) videoUrl = videoPath.contains('://') ? videoPath : 'file://$videoPath';
-          }
-          // An offline item with no local file falls through to the built-in player.
           var launched = false;
-          if ((!isOffline || videoUrl != null) && context.mounted) {
+          if (!isOffline && context.mounted) {
             launched = await ExternalPlayerService.launch(
               context: context,
-              videoUrl: videoUrl,
               metadata: metadata,
               client: mediaClient,
               offlineWatchService: offlineWatchService,

@@ -399,9 +399,9 @@ void main() {
       final p = PlaybackStateProvider();
       addTearDown(p.dispose);
 
-      final ep1 = testMediaItem(id: 'ep1', backend: MediaBackend.jellyfin, kind: MediaKind.episode);
-      final ep2 = testMediaItem(id: 'ep2', backend: MediaBackend.jellyfin, kind: MediaKind.episode);
-      final outsider = testMediaItem(id: 'ep-other', backend: MediaBackend.jellyfin, kind: MediaKind.episode);
+      final ep1 = testMediaItem(id: 'ep1', backend: MediaBackend.plex, kind: MediaKind.episode);
+      final ep2 = testMediaItem(id: 'ep2', backend: MediaBackend.plex, kind: MediaKind.episode);
+      final outsider = testMediaItem(id: 'ep-other', backend: MediaBackend.plex, kind: MediaKind.episode);
 
       p.setPlaybackFromLocalQueue(LocalPlayQueue(items: [ep1, ep2], currentIndex: 0), contextKey: 'playlist-X');
 

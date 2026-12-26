@@ -127,18 +127,16 @@ void main() {
       expect(_ids(tabs), isNot(contains(NavigationTabId.settings)));
     });
 
-    test('mobile offline includes Downloads and Settings', () {
-      final offlineTabs = allNavigationTabs
-          .where((tab) => tab.id == NavigationTabId.downloads || tab.id == NavigationTabId.settings)
-          .toList();
+    test('mobile offline includes Settings', () {
+      final offlineTabs = allNavigationTabs.where((tab) => tab.id == NavigationTabId.settings).toList();
       final tabs = mainScreenBottomNavigationTabs(
         visibleTabs: offlineTabs,
         isMobile: true,
         isOffline: true,
-        currentTab: NavigationTabId.downloads,
+        currentTab: NavigationTabId.settings,
       );
 
-      expect(_ids(tabs), [NavigationTabId.downloads, NavigationTabId.settings]);
+      expect(_ids(tabs), [NavigationTabId.settings]);
     });
 
     test('mobile online keeps Settings visible when it is selected', () {

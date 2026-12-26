@@ -7,7 +7,6 @@ import '../focus/focus_navigation_intent.dart';
 import '../focus/input_mode_tracker.dart';
 import '../utils/app_logger.dart';
 import '../utils/key_event_simulator.dart' as key_sim;
-import 'gamepad_service.dart';
 
 enum _SwipeAxis { horizontal, vertical }
 
@@ -81,7 +80,6 @@ class AppleTvRemoteTouchService {
   final void Function(LogicalKeyboardKey logicalKey) _simulateKeyPress;
   final VoidCallback _scheduleFrame;
   final DateTime Function() _now;
-  final GamepadDuplicateInputGuard _duplicateInputGuard;
 
   final StreamController<AppleTvRemotePlayPauseAction> _playPauseController =
       StreamController<AppleTvRemotePlayPauseAction>.broadcast();
@@ -117,8 +115,7 @@ class AppleTvRemoteTouchService {
   }) : _simulateKeyPress = simulateKeyPress ?? key_sim.simulateKeyPress,
        _scheduleFrame = scheduleFrame ?? key_sim.scheduleFrameIfIdle,
        _now = now ?? DateTime.now,
-       _focusedItemRect = focusedItemRect ?? _defaultFocusedItemRect,
-       _duplicateInputGuard = GamepadDuplicateInputGuard(now: now);
+       _focusedItemRect = focusedItemRect ?? _defaultFocusedItemRect;
 
   Stream<AppleTvRemotePlayPauseAction> get playPauseActions => _playPauseController.stream;
 
@@ -135,7 +132,6 @@ class AppleTvRemoteTouchService {
     _channel.setMessageHandler(null);
     _cancelGlide();
     _unregisterNativeKeyHandler();
-    _duplicateInputGuard.clear();
     _resetTouch();
     _listening = false;
   }
@@ -146,7 +142,7 @@ class AppleTvRemoteTouchService {
       _log('consume native media key reason=direct-playback-action');
       return true;
     }
-    return _duplicateInputGuard.handleNativeKeyEvent(event);
+    return false;
   }
 
   Future<void> handleMessage(dynamic arguments) async {
@@ -400,11 +396,6 @@ class AppleTvRemoteTouchService {
   }
 
   bool _emitKey(LogicalKeyboardKey logicalKey, {required String source, String? detail}) {
-    if (_duplicateInputGuard.shouldSuppressSyntheticKey(logicalKey)) {
-      _log('suppress key=${_keyName(logicalKey)} source=$source reason=recent-native');
-      return false;
-    }
-
     InputModeTracker.reportNonPointerInput();
     _scheduleFrame();
     _log('emit key=${_keyName(logicalKey)} source=$source${detail == null ? '' : ' $detail'}');

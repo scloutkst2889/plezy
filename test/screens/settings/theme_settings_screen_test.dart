@@ -14,7 +14,6 @@ import 'package:plezy/services/settings_service.dart' as settings show ThemeMode
 import 'package:plezy/services/supporter/supporter_mode.dart';
 import 'package:plezy/services/supporter/supporter_service.dart';
 import 'package:plezy/theme/mono_theme.dart';
-import 'package:plezy/utils/platform_detector.dart';
 import 'package:provider/provider.dart';
 
 import '../../test_helpers/prefs.dart';
@@ -133,86 +132,6 @@ void main() {
     expect(find.byIcon(Symbols.lock_rounded), findsNothing);
   });
 
-  testWidgets('a locked build shows every perk with a lock and the sheet decides', (tester) async {
-    final harness = await _pumpPicker(tester, SupporterAvailability.purchasable);
-
-    for (final mode in [
-      settings.ThemeMode.ember,
-      settings.ThemeMode.glacier,
-      settings.ThemeMode.forest,
-      settings.ThemeMode.plum,
-      settings.ThemeMode.paper,
-      settings.ThemeMode.custom,
-    ]) {
-      expect(find.descendant(of: _tile(mode), matching: find.byIcon(Symbols.lock_rounded)), findsOneWidget);
-    }
-    for (final mode in [settings.ThemeMode.system, settings.ThemeMode.dark]) {
-      expect(find.descendant(of: _tile(mode), matching: find.byIcon(Symbols.lock_rounded)), findsNothing);
-    }
-
-    await tester.tap(find.text('Ember'));
-    await tester.pumpAndSettle();
-    expect(harness.sheetOpened, 1);
-    expect(harness.stored, settings.ThemeMode.dark);
-    expect(harness.theme.themeMode, settings.ThemeMode.dark);
-
-    await tester.tap(find.text(t.themeEditor.editCustom));
-    await tester.pumpAndSettle();
-    expect(harness.sheetOpened, 2);
-    expect(find.byType(CustomThemeEditorScreen), findsNothing);
-
-    // Built-ins never ask.
-    await tester.tap(find.text(t.settings.oledTheme));
-    await tester.pumpAndSettle();
-    expect(harness.sheetOpened, 2);
-    expect(harness.stored, settings.ThemeMode.oled);
-  });
-
-  testWidgets('a purchase in the sheet applies the locked pick and drops the locks', (tester) async {
-    final harness = await _pumpPicker(tester, SupporterAvailability.purchasable, purchaseInSheet: true);
-
-    await tester.tap(find.text('Glacier'));
-    await tester.pumpAndSettle();
-
-    expect(harness.sheetOpened, 1);
-    expect(harness.stored, settings.ThemeMode.glacier);
-    expect(harness.theme.themeMode, settings.ThemeMode.glacier);
-    expect(Theme.of(tester.element(find.byType(ThemeSettingsScreen))).colorScheme.primary, MonoPalette.glacier.accent);
-    expect(find.byIcon(Symbols.lock_rounded), findsNothing);
-    expect(_isChecked(settings.ThemeMode.glacier), isTrue);
-  });
-
-  testWidgets('a stored perk that is locked shows System checked, stays stored and says so', (tester) async {
-    await SettingsService.instance.write(SettingsService.themeMode, settings.ThemeMode.forest);
-    final harness = await _pumpPicker(tester, SupporterAvailability.purchasable);
-
-    expect(_isChecked(settings.ThemeMode.system), isTrue);
-    expect(_isChecked(settings.ThemeMode.forest), isFalse);
-    expect(harness.stored, settings.ThemeMode.forest);
-    expect(find.descendant(of: _tile(settings.ThemeMode.forest), matching: _savedMarker), findsOneWidget);
-    expect(_savedMarker, findsOneWidget);
-  });
-
-  testWidgets('unlocking clears the saved marker and paints the saved perk', (tester) async {
-    await SettingsService.instance.write(SettingsService.themeMode, settings.ThemeMode.glacier);
-    final harness = await _pumpPicker(tester, SupporterAvailability.purchasable, purchaseInSheet: true);
-    expect(find.descendant(of: _tile(settings.ThemeMode.glacier), matching: _savedMarker), findsOneWidget);
-
-    await tester.tap(find.text('Glacier'));
-    await tester.pumpAndSettle();
-
-    expect(harness.sheetOpened, 1);
-    expect(_isChecked(settings.ThemeMode.glacier), isTrue);
-    expect(_savedMarker, findsNothing);
-  });
-
-  testWidgets('no saved marker when the saved theme is what paints', (tester) async {
-    // A built-in in a locked build.
-    await _pumpPicker(tester, SupporterAvailability.purchasable);
-    expect(_isChecked(settings.ThemeMode.dark), isTrue);
-    expect(_savedMarker, findsNothing);
-  });
-
   testWidgets('no saved marker for a perk in an unlocked build', (tester) async {
     await SettingsService.instance.write(SettingsService.themeMode, settings.ThemeMode.forest);
     await _pumpPicker(tester, SupporterAvailability.free);
@@ -222,7 +141,7 @@ void main() {
 
   testWidgets('with a D-pad the picker opens focused on the theme in use', (tester) async {
     await SettingsService.instance.write(SettingsService.themeMode, settings.ThemeMode.oled);
-    await _pumpPicker(tester, SupporterAvailability.purchasable, viaKeyboard: true);
+    await _pumpPicker(tester, SupporterAvailability.free, viaKeyboard: true);
     expect(_isChecked(settings.ThemeMode.oled), isTrue);
     expect(_focusedTile(), settings.ThemeMode.oled);
   });
@@ -232,25 +151,6 @@ void main() {
     await SettingsService.instance.write(SettingsService.themeMode, settings.ThemeMode.custom);
     await _pumpPicker(tester, SupporterAvailability.free, viaKeyboard: true);
     expect(_focusedTile(), settings.ThemeMode.custom);
-  });
-
-  testWidgets('with a D-pad and a locked saved perk the picker opens on System, which paints', (tester) async {
-    await SettingsService.instance.write(SettingsService.themeMode, settings.ThemeMode.glacier);
-    await _pumpPicker(tester, SupporterAvailability.purchasable, viaKeyboard: true);
-    expect(_focusedTile(), settings.ThemeMode.system);
-  });
-
-  testWidgets('on TV a locked saved perk shows the TV default, OLED, selected and focused', (tester) async {
-    TvDetectionService.debugSetAppleTVOverride(true);
-    addTearDown(() => TvDetectionService.debugSetAppleTVOverride(null));
-    await SettingsService.instance.write(SettingsService.themeMode, settings.ThemeMode.glacier);
-    final harness = await _pumpPicker(tester, SupporterAvailability.purchasable, viaKeyboard: true);
-
-    expect(_isChecked(settings.ThemeMode.oled), isTrue);
-    expect(_isChecked(settings.ThemeMode.system), isFalse);
-    expect(_focusedTile(), settings.ThemeMode.oled);
-    expect(find.descendant(of: _tile(settings.ThemeMode.glacier), matching: _savedMarker), findsOneWidget);
-    expect(harness.stored, settings.ThemeMode.glacier);
   });
 
   testWidgets('a free build applies every pick without the sheet', (tester) async {

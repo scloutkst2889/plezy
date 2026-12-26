@@ -1,10 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:plezy/database/app_database.dart';
 import 'package:plezy/exceptions/media_server_exceptions.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/media/media_item.dart';
@@ -14,11 +10,9 @@ import 'package:plezy/models/catalog/catalog_item.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/services/catalog/catalog_library_matcher.dart';
 import 'package:plezy/services/data_aggregation_service.dart';
-import 'package:plezy/services/jellyfin_api_cache.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/utils/external_ids.dart';
 
-import '../../test_helpers/backend_client_fixtures.dart';
 import '../../test_helpers/library_lookup.dart';
 import '../../test_helpers/media_items.dart';
 
@@ -634,155 +628,6 @@ void main() {
     final call = harness.aggregation.calls.single;
     expect(call.year, 2022);
     expect(call.titles, ['Severance'], reason: 'nothing to strip, so one candidate and one request');
-  });
-
-  group('bounded alias lookup', () {
-    late AppDatabase db;
-
-    setUp(() {
-      db = AppDatabase.forTesting(NativeDatabase.memory());
-      JellyfinApiCache.initialize(db);
-    });
-
-    tearDown(() async {
-      await db.close();
-    });
-
-    test('detail aliases gain verified copies without dropping row-only aliases or reusing a weaker cache', () async {
-      final searches = <String>[];
-      final harness = _LiveHarness(() => DateTime.utc(2026, 9, 6));
-      addTearDown(harness.dispose);
-      harness.register(
-        testJellyfinClient(
-          handler: (request) async {
-            if (request.url.path.endsWith('/Ancestors')) return http.Response('[]', 200);
-            expect(request.url.path, '/Items');
-            final query = request.url.queryParameters['SearchTerm']!;
-            searches.add(query);
-            final id = switch (query) {
-              'Row Alias' => 'row-copy',
-              '君の名は。' => 'native-copy',
-              _ => null,
-            };
-            return http.Response(
-              jsonEncode({
-                'Items': [
-                  if (id != null)
-                    for (final candidateId in [id, 'wrong-id'])
-                      {
-                        'Id': candidateId,
-                        'Type': 'Movie',
-                        'Name': 'Your Name.',
-                        'ProviderIds': {'Tmdb': candidateId == 'wrong-id' ? '999' : '372058'},
-                      },
-                ],
-              }),
-              200,
-              headers: {'content-type': 'application/json; charset=utf-8'},
-            );
-          },
-        ),
-      );
-      const row = CatalogItem(
-        source: CatalogSourceId.simkl,
-        kind: MediaKind.movie,
-        title: 'Your Name.',
-        originalTitle: 'Kimi no Na wa.',
-        altTitles: ['Row Alias', 'Other Alias', 'Overflow Alias'],
-        ids: CatalogItemIds(simkl: 210, tmdb: 372058),
-      );
-      const detail = CatalogItem(
-        source: CatalogSourceId.simkl,
-        kind: MediaKind.movie,
-        title: 'Your Name.',
-        altTitles: ['君の名は。', '君の名は。'],
-        ids: CatalogItemIds(simkl: 210, tmdb: 372058),
-      );
-      final enriched = row.enrichedWith(detail);
-
-      expect((await harness.matcher.match(row)).items.map((copy) => copy.id), ['row-copy']);
-      expect(searches.length, lessThanOrEqualTo(4));
-      searches.clear();
-
-      // A fifth family remains best-effort: it cannot spend more requests or
-      // invalidate the cache when no admitted query changed.
-      final outsideBudget = CatalogItem.fromJson({
-        ...row.toJson(),
-        'altTitles': [...row.altTitles, '君の名は。'],
-      });
-      expect((await harness.matcher.match(outsideBudget)).items.map((copy) => copy.id), ['row-copy']);
-      expect(searches, isEmpty);
-
-      final richer = await harness.matcher.match(enriched);
-      expect(richer.items.map((copy) => copy.id), unorderedEquals(['row-copy', 'native-copy']));
-      expect(richer.failedServerIds, isEmpty);
-      expect(searches.length, lessThanOrEqualTo(4));
-      searches.clear();
-      expect((await harness.matcher.match(row)).items.map((copy) => copy.id), ['row-copy']);
-      expect(
-        (await harness.matcher.match(enriched)).items.map((copy) => copy.id),
-        unorderedEquals(['row-copy', 'native-copy']),
-      );
-      expect(searches, isEmpty, reason: 'the candidate-sensitive answers remain independently memoized');
-    });
-
-    test('a failed alias query retains prior verified copies until the server answers a complete miss', () async {
-      var now = DateTime.utc(2026, 9, 6);
-      var failAlias = false;
-      var hasCopy = true;
-      final harness = _LiveHarness(() => now);
-      addTearDown(harness.dispose);
-      final client = testJellyfinClient(
-        handler: (request) async {
-          if (request.url.path.endsWith('/Ancestors')) return http.Response('[]', 200);
-          expect(request.url.path, '/Items');
-          final isNative = request.url.queryParameters['SearchTerm'] == '君の名は。';
-          if (isNative && failAlias) return http.Response('Unavailable', 403);
-          return http.Response(
-            jsonEncode({
-              'Items': [
-                if (isNative && hasCopy)
-                  {
-                    'Id': 'owned',
-                    'Type': 'Movie',
-                    'Name': 'Your Name.',
-                    'ProviderIds': {'Tmdb': '372058'},
-                  },
-              ],
-            }),
-            200,
-            headers: {'content-type': 'application/json; charset=utf-8'},
-          );
-        },
-      );
-      final other = _LookupClient('offline', error: StateError('unavailable'));
-      harness.register(client);
-      harness.register(other);
-      const item = CatalogItem(
-        source: CatalogSourceId.mal,
-        kind: MediaKind.movie,
-        title: 'Kimi no Na wa.',
-        altTitles: ['君の名は。'],
-        ids: CatalogItemIds(mal: 32281, tmdb: 372058),
-      );
-
-      expect((await harness.matcher.match(item)).items.map((copy) => copy.id), ['owned']);
-      other.error = null;
-      failAlias = true;
-      now = now.add(CatalogLibraryMatcher.negativeTtl);
-      final partial = await harness.matcher.match(item);
-      expect(partial.items.map((copy) => copy.id), ['owned']);
-      expect(partial.failedServerIds, {client.serverId.value});
-      expect(partial.succeededServerIds, {'offline'});
-
-      failAlias = false;
-      hasCopy = false;
-      now = now.add(CatalogLibraryMatcher.negativeTtl);
-      final absent = await harness.matcher.match(item);
-      expect(absent.items, isEmpty);
-      expect(absent.failedServerIds, isEmpty);
-      expect(absent.succeededServerIds, {client.serverId.value, 'offline'});
-    });
   });
 
   test('a detail load that adds the native title is not served the bare form\'s cached negative', () async {

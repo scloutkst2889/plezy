@@ -12,7 +12,6 @@ import 'package:plezy/theme/mono_theme.dart';
 import 'package:plezy/utils/platform_detector.dart';
 
 import '../test_helpers/prefs.dart';
-import '../test_helpers/supporter_store_fakes.dart';
 
 /// A saved Custom palette, distinct from every fixed one.
 const _custom = MonoPalette(
@@ -24,8 +23,8 @@ const _custom = MonoPalette(
   accent: material.Color(0xFFFFB000),
 );
 
-SupporterService _supporter(SupporterAvailability availability, {bool purchased = false}) {
-  final service = SupporterService.forTesting(availability: availability, purchased: purchased);
+SupporterService _supporter(SupporterAvailability availability) {
+  final service = SupporterService.forTesting(availability: availability);
   addTearDown(service.dispose);
   return service;
 }
@@ -287,86 +286,6 @@ void main() {
   });
 
   group('Supporter gating', () {
-    for (final (mode, palette) in [
-      (settings.ThemeMode.ember, MonoPalette.ember),
-      (settings.ThemeMode.paper, MonoPalette.paper),
-      (settings.ThemeMode.custom, _custom),
-    ]) {
-      test('a locked ${mode.name} paints the default theme, keeps the stored choice and returns on unlock', () async {
-        final svc = await _store(mode, custom: _custom);
-        final supporter = _supporter(SupporterAvailability.purchasable);
-        final p = _provider(supporter);
-        await Future.delayed(Duration.zero);
-
-        expect(p.themeMode, settings.ThemeMode.system);
-        expect(p.materialThemeMode, material.ThemeMode.system);
-        expect(identical(p.lightTheme, monoTheme(MonoPalette.light)), isTrue);
-        expect(identical(p.darkTheme, monoTheme(MonoPalette.dark)), isTrue);
-        expect(svc.read(settings.SettingsService.themeMode), mode);
-        expect(svc.read(settings.SettingsService.customThemePalette), _custom);
-        expect(p.lockedStoredThemeMode, mode);
-
-        var notified = 0;
-        p.addListener(() => notified++);
-        await svc.write(settings.SettingsService.supporterEntitlementCached, true);
-        await supporter.init();
-
-        expect(supporter.isUnlocked, isTrue);
-        expect(notified, 1);
-        expect(p.themeMode, mode);
-        expect(p.activePalette, palette);
-        final painted = palette.brightness == material.Brightness.light ? p.lightTheme : p.darkTheme;
-        expect(painted.scaffoldBackgroundColor, palette.bg);
-        expect(painted.colorScheme.primary, palette.accent);
-        expect(p.lockedStoredThemeMode, isNull);
-      });
-    }
-
-    test('losing the entitlement falls back to System without touching the stored choice', () async {
-      final svc = await _store(settings.ThemeMode.glacier);
-      await svc.write(settings.SettingsService.supporterEntitlementCached, true);
-      final platform = FakeInAppPurchasePlatform();
-      addTearDown(platform.close);
-      // Play answers the purchase query without the product: a confirmed refund.
-      final supporter = SupporterService.forTesting(
-        availability: SupporterAvailability.purchasable,
-        store: FakePlayStore(platform).store,
-      );
-      addTearDown(supporter.dispose);
-      final p = _provider(supporter);
-      await Future.delayed(Duration.zero);
-      expect(p.themeMode, settings.ThemeMode.glacier);
-
-      await supporter.init();
-
-      expect(supporter.isUnlocked, isFalse);
-      expect(p.themeMode, settings.ThemeMode.system);
-      expect(svc.read(settings.SettingsService.themeMode), settings.ThemeMode.glacier);
-    });
-
-    test('reports the saved choice only while the entitlement alone holds it back', () async {
-      final svc = await _store(settings.ThemeMode.dark);
-      final p = _provider(_supporter(SupporterAvailability.purchasable));
-      await Future.delayed(Duration.zero);
-      expect(p.lockedStoredThemeMode, isNull, reason: 'a built-in paints as saved');
-
-      var notified = 0;
-      p.addListener(() => notified++);
-      await svc.write(settings.SettingsService.themeMode, settings.ThemeMode.glacier);
-      expect(p.lockedStoredThemeMode, settings.ThemeMode.glacier);
-      notified = 0;
-
-      // Another locked perk paints the same System, but the saved choice moved.
-      await svc.write(settings.SettingsService.themeMode, settings.ThemeMode.forest);
-      expect(notified, 1);
-      expect(p.themeMode, settings.ThemeMode.system);
-      expect(p.lockedStoredThemeMode, settings.ThemeMode.forest);
-
-      // Custom with nothing saved would paint System even if unlocked.
-      await svc.write(settings.SettingsService.themeMode, settings.ThemeMode.custom);
-      expect(p.lockedStoredThemeMode, isNull);
-    });
-
     test('an unlocked saved perk is not reported as held back', () async {
       await _store(settings.ThemeMode.plum);
       final p = _provider();
@@ -413,10 +332,8 @@ void main() {
 
     test('the startup resolution matches what the provider settles on', () async {
       final cases = [
-        (SupporterAvailability.hidden, false),
-        (SupporterAvailability.purchasable, false),
-        (SupporterAvailability.purchasable, true),
-        (SupporterAvailability.free, false),
+        SupporterAvailability.hidden,
+        SupporterAvailability.free,
       ];
       for (final mode in [
         settings.ThemeMode.dark,
@@ -425,13 +342,13 @@ void main() {
         settings.ThemeMode.system,
       ]) {
         final svc = await _store(mode, custom: _custom);
-        for (final (availability, purchased) in cases) {
-          final supporter = _supporter(availability, purchased: purchased);
+        for (final availability in cases) {
+          final supporter = _supporter(availability);
           final p = _provider(supporter);
           await Future.delayed(Duration.zero);
 
           final startup = ThemeProvider.resolveStored(svc, unlocked: supporter.isUnlocked);
-          final reason = '${mode.name} ${availability.name} purchased=$purchased';
+          final reason = '${mode.name} ${availability.name}';
           expect(startup.mode, p.themeMode, reason: reason);
           expect(ThemeProvider.materialThemeModeFor(startup.palette), p.materialThemeMode, reason: reason);
           expect(identical(ThemeProvider.lightThemeFor(startup.palette), p.lightTheme), isTrue, reason: reason);
@@ -452,18 +369,6 @@ void main() {
       setUp(() => TvDetectionService.debugSetAppleTVOverride(true));
       tearDown(() => TvDetectionService.debugSetAppleTVOverride(null));
 
-      test('a locked perk paints OLED and keeps the stored choice', () async {
-        final svc = await _store(settings.ThemeMode.glacier);
-        final p = _provider(_supporter(SupporterAvailability.purchasable));
-        await Future.delayed(Duration.zero);
-
-        expect(p.themeMode, settings.ThemeMode.oled);
-        expect(p.materialThemeMode, material.ThemeMode.dark);
-        expect(p.darkTheme.scaffoldBackgroundColor, MonoPalette.oled.bg);
-        expect(p.lockedStoredThemeMode, settings.ThemeMode.glacier);
-        expect(svc.read(settings.SettingsService.themeMode), settings.ThemeMode.glacier);
-      });
-
       test('Custom with no saved palette paints OLED', () async {
         await _store(settings.ThemeMode.custom);
         final p = _provider();
@@ -471,18 +376,6 @@ void main() {
 
         expect(p.themeMode, settings.ThemeMode.oled);
         expect(p.lockedStoredThemeMode, isNull);
-      });
-
-      test('the startup resolution lands on the same OLED fallback', () async {
-        final svc = await _store(settings.ThemeMode.ember);
-        final p = _provider(_supporter(SupporterAvailability.purchasable));
-        await Future.delayed(Duration.zero);
-
-        final startup = ThemeProvider.resolveStored(svc, unlocked: false);
-        expect(startup.mode, settings.ThemeMode.oled);
-        expect(startup.mode, p.themeMode);
-        expect(ThemeProvider.materialThemeModeFor(startup.palette), p.materialThemeMode);
-        expect(identical(ThemeProvider.darkThemeFor(startup.palette), p.darkTheme), isTrue);
       });
     });
   });

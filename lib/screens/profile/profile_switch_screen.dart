@@ -383,7 +383,6 @@ class _ProfileSwitchScreenState extends State<ProfileSwitchScreen> with MountedS
           account: accountLabel,
         ),
         PlexAccountConnection(:final accountLabel) => t.profiles.plexAccountChip(account: accountLabel),
-        _ => conn.displayLabel,
       },
     );
   }

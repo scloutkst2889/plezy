@@ -3,7 +3,6 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../media/media_item.dart';
 import '../../mpv/mpv.dart';
-import '../../models/livetv_capture_buffer.dart';
 import '../../media/media_source_info.dart';
 import '../../services/scrub_preview_source.dart';
 import '../../utils/desktop_window_padding.dart';
@@ -15,7 +14,6 @@ import 'widgets/content_strip.dart';
 import 'widgets/content_strip_panel.dart';
 import 'widgets/first_frame_guard.dart';
 import 'widgets/play_pause_stream_builder.dart';
-import 'widgets/live_timeline_bar.dart';
 import 'widgets/video_controls_header.dart';
 import 'widgets/video_timeline_bar.dart';
 
@@ -64,12 +62,6 @@ class MobileVideoControls extends StatefulWidget {
 
   final String? liveChannelName;
 
-  // Live TV time-shift
-  final CaptureBuffer? captureBuffer;
-  final bool isAtLiveEdge;
-  final int Function(Duration position)? liveEpochForPosition;
-  final ValueChanged<int>? onLiveSeek;
-
   /// Server ID for chapter thumbnails in the content strip
   final String? serverId;
 
@@ -113,10 +105,6 @@ class MobileVideoControls extends StatefulWidget {
     this.thumbnailDataBuilder,
     this.isLive = false,
     this.liveChannelName,
-    this.captureBuffer,
-    this.isAtLiveEdge = true,
-    this.liveEpochForPosition,
-    this.onLiveSeek,
     this.serverId,
     this.showQueueTab = false,
     this.onQueueItemSelected,
@@ -395,21 +383,6 @@ class _MobileVideoControlsState extends State<MobileVideoControls> with SingleTi
 
   Widget _buildBottomBar(BuildContext _) {
     if (widget.isLive) {
-      if (widget.captureBuffer != null) {
-        // Live TV with time-shift: show seekable timeline
-        return FirstFrameGuard(
-          hasFirstFrame: widget.hasFirstFrame,
-          builder: (context) => LiveTimelineBar(
-            player: widget.player,
-            captureBuffer: widget.captureBuffer!,
-            epochForPosition: widget.liveEpochForPosition!,
-            isAtLiveEdge: widget.isAtLiveEdge,
-            onSeekEnd: widget.onLiveSeek,
-            horizontalLayout: false,
-            enabled: widget.canControl,
-          ),
-        );
-      }
       // Fallback: static LIVE badge (no capture buffer)
       return Padding(
         padding: const EdgeInsets.all(16),

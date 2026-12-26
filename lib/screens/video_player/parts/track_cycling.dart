@@ -1,0 +1,55 @@
+part of '../../video_player_screen.dart';
+
+/// Subtitle/audio cycling for keyboard shortcuts and video controls.
+/// Stays on the State: the drain loop coalesces queued presses into
+/// [_switchPlaybackSource] reopens and is bound to the transition lease.
+extension _VideoPlayerTrackCyclingMethods on VideoPlayerScreenState {
+  void _cycleSubtitleTrack() {
+    final sourceTracks = _sourceSubtitleTracksForControls();
+    if (!_isOfflinePlayback && sourceTracks.isNotEmpty) {
+      _pendingSubtitleCycleCount++;
+      if (!_subtitleCycleDrainActive) unawaited(_drainSubtitleCycles());
+      return;
+    }
+    _cycleSubtitleTrackNatively();
+  }
+
+  void _cycleSubtitleTrackNatively() {
+    final cycled = _trackManager?.cycleSubtitleTrack();
+    if (cycled != null) _rememberNativeSubtitleSelection(cycled);
+  }
+
+  Future<void> _drainSubtitleCycles() async {
+    if (_subtitleCycleDrainActive) return;
+    _subtitleCycleDrainActive = true;
+    try {
+      while (mounted && _pendingSubtitleCycleCount > 0) {
+        await _transitionGate.waitForIdle(() => mounted);
+        if (!mounted || _pendingSubtitleCycleCount == 0) break;
+
+        final advances = _pendingSubtitleCycleCount;
+        final sourceTracks = _sourceSubtitleTracksForControls();
+        if (_isOfflinePlayback || sourceTracks.isEmpty) {
+          _pendingSubtitleCycleCount -= advances;
+          for (var i = 0; i < advances; i++) {
+            _cycleSubtitleTrackNatively();
+          }
+          continue;
+        }
+        final currentChoice =
+            _selectedSourceSubtitleChoiceForControls(sourceTracks) ?? const PlaybackSourceSubtitleChoice.off();
+        final targetChoice = PlaybackSubtitleResolver.advanceSourceChoice(sourceTracks, currentChoice, advances);
+        final outcome = await _switchPlaybackSource(newSubtitleChoice: targetChoice);
+        if (outcome == PlaybackSourceChangeOutcome.busy) {
+          await _transitionGate.waitForIdle(() => mounted);
+          continue;
+        }
+        _pendingSubtitleCycleCount -= advances;
+      }
+    } finally {
+      _subtitleCycleDrainActive = false;
+    }
+  }
+
+  void _cycleAudioTrack() => _trackManager?.cycleAudioTrack();
+}

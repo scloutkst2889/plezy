@@ -662,8 +662,6 @@ bool _titlesMatch(String? mpvTitle, String? plexTitle, String? plexDisplayTitle)
   return _titleScore(mpvTitle, plexTitle, plexDisplayTitle) > 0;
 }
 
-int _mediaTrackStreamIndex(int id, int? index) => index ?? id;
-
 /// Priority levels for track selection. Per-item language overrides are not a
 /// level: every backend folds them into the source's selected/default stream,
 /// so an item-level language would only ever override the account preference
@@ -989,25 +987,6 @@ class TrackSelectionService {
         if (matchedMpvTrack != null) {
           return TrackSelectionResult(matchedMpvTrack, TrackSelectionPriority.serverSelected);
         }
-      } else if (metadata.backend.usesMediaBrowserApi) {
-        final defaultStreamIndex = info.defaultAudioStreamIndex;
-        final defaultTrack = defaultStreamIndex != null
-            ? info.audioTracks
-                  .where((track) => _mediaTrackStreamIndex(track.id, track.index) == defaultStreamIndex)
-                  .firstOrNull
-            : null;
-
-        if (defaultTrack != null) {
-          final matchedMpvTrack = findMpvTrackForPlexAudio(
-            defaultTrack,
-            availableTracks,
-            allPlexTracks: info.audioTracks,
-          );
-
-          if (matchedMpvTrack != null) {
-            return TrackSelectionResult(matchedMpvTrack, TrackSelectionPriority.serverSelected);
-          }
-        }
       }
     }
 
@@ -1117,29 +1096,6 @@ class TrackSelectionService {
         // same decision, retire the listener before the real track lands.
         if (waitForPendingSource && !_hasCompleteDirectSourceCatalogFor(serverSelectedTrack, availableTracks)) {
           return null;
-        }
-      } else if (metadata.backend.usesMediaBrowserApi) {
-        final defaultStreamIndex = info.defaultSubtitleStreamIndex;
-        if (defaultStreamIndex == -1) {
-          return TrackSelectionResult(SubtitleTrack.off, TrackSelectionPriority.serverSelected);
-        }
-
-        final defaultTrack = defaultStreamIndex != null && availableTracks.isNotEmpty
-            ? info.subtitleTracks
-                  .where((track) => _mediaTrackStreamIndex(track.id, track.index) == defaultStreamIndex)
-                  .firstOrNull
-            : null;
-
-        if (defaultTrack != null) {
-          final matchedMpvTrack = findMpvTrackForPlexSubtitle(
-            defaultTrack,
-            availableTracks,
-            allPlexTracks: info.subtitleTracks,
-          );
-
-          if (matchedMpvTrack != null) {
-            return TrackSelectionResult(matchedMpvTrack, TrackSelectionPriority.serverSelected);
-          }
         }
       } else if (metadata.backend == MediaBackend.plex && info.subtitleTracks.isNotEmpty) {
         if (availableTracks.isEmpty && waitForPendingSource) return null;

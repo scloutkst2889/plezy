@@ -18,7 +18,6 @@ import '../utils/media_server_http_client.dart';
 import '../utils/provider_extensions.dart';
 import '../utils/snackbar_helper.dart';
 import '../utils/video_player_navigation.dart';
-import 'jellyfin_sequential_launcher.dart';
 import 'play_queue_launcher.dart';
 import 'settings_service.dart';
 import '../widgets/dialog_action_button.dart';
@@ -109,32 +108,23 @@ abstract class MediaListPlaybackLauncher {
   /// owns it. Unlike [forItem] there is no fallback to another Plex server: a
   /// section id only means something on its own server.
   static Future<PlayQueueResult> shuffleLibrary(BuildContext context, MediaLibrary library) {
-    final MediaListPlaybackLauncher launcher;
-    if (library.backend.usesMediaBrowserApi) {
-      launcher = JellyfinSequentialLauncher(context: context);
-    } else {
-      final client = context.tryGetPlexClientForServer(serverIdOrNull(library.serverId));
-      if (client == null) {
-        showErrorSnackBar(context, t.errors.noClientAvailable);
-        return Future.value(PlayQueueError(Exception('No client for library ${library.globalKey}')));
-      }
-      launcher = PlexPlayQueueLauncher(
-        context: context,
-        client: client,
-        serverId: library.serverId,
-        serverName: library.serverName,
-      );
+    final client = context.tryGetPlexClientForServer(serverIdOrNull(library.serverId));
+    if (client == null) {
+      showErrorSnackBar(context, t.errors.noClientAvailable);
+      return Future.value(PlayQueueError(Exception('No client for library ${library.globalKey}')));
     }
+    final launcher = PlexPlayQueueLauncher(
+      context: context,
+      client: client,
+      serverId: library.serverId,
+      serverName: library.serverName,
+    );
     return launcher.launchShuffledLibrary(library: library);
   }
 
-  /// Pick the right implementation for [item]. Reads
-  /// [MediaItem.backend] / [MediaPlaylist.backend].
+  /// Pick the right implementation for [item].
   static MediaListPlaybackLauncher forItem(BuildContext context, Object item) {
-    final backend = _backendOf(item);
-    if (backend.usesMediaBrowserApi) {
-      return JellyfinSequentialLauncher(context: context);
-    }
+    _backendOf(item);
     return PlexPlayQueueLauncher.forContext(context, item);
   }
 

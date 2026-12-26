@@ -1,17 +1,13 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/mixins/tab_navigation_mixin.dart';
-import 'package:plezy/services/gamepad_service.dart';
-import 'package:plezy/widgets/overlay_sheet.dart';
 
 /// Probe widget that mounts the mixin against a real BuildContext + Ticker.
 ///
 /// Tests stage [tabCount] focus nodes and read the resulting controller state
 /// after [initTabNavigation] runs.
 class _Probe extends StatefulWidget {
-  const _Probe({super.key, required this.tabCount, required this.onState, this.initialIndex = 0});
+  const _Probe({required this.tabCount, required this.onState, this.initialIndex = 0});
 
   final int tabCount;
   final int initialIndex;
@@ -67,10 +63,6 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('TabNavigationMixin', () {
-    setUp(GamepadService.debugClearTabNavigationHandlers);
-
-    tearDown(GamepadService.debugClearTabNavigationHandlers);
-
     testWidgets('initTabNavigation creates a TabController with the right length', (tester) async {
       late _ProbeState state;
       await tester.pumpWidget(_Probe(tabCount: 3, onState: (s) => state = s));
@@ -79,77 +71,6 @@ void main() {
       expect(state.tabController.length, 3);
       expect(state.tabController.index, 0);
       expect(state.suppressAutoFocus, isFalse);
-    });
-
-    testWidgets('initTabNavigation registers owner-scoped bumper navigation', (tester) async {
-      late _ProbeState state;
-      await tester.pumpWidget(_Probe(tabCount: 3, onState: (s) => state = s));
-
-      GamepadService.debugDispatchTabNavigation(previous: false);
-      await tester.pump();
-      expect(state.tabController.index, 1);
-    });
-
-    testWidgets('bumpers leave the tab alone while a dialog or sheet covers the screen', (tester) async {
-      late _ProbeState state;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: OverlaySheetHost(child: _Probe(tabCount: 3, onState: (s) => state = s)),
-        ),
-      );
-
-      unawaited(showDialog<void>(context: state.context, builder: (_) => const Text('dialog')));
-      await tester.pumpAndSettle();
-      GamepadService.debugDispatchTabNavigation(previous: false);
-      await tester.pump();
-      expect(state.tabController.index, 0);
-      Navigator.of(state.context).pop();
-      await tester.pumpAndSettle();
-
-      final sheets = OverlaySheetController.of(state.context);
-      unawaited(sheets.show<void>(builder: (_) => const SizedBox(height: 50, child: Text('sheet'))));
-      await tester.pumpAndSettle();
-      GamepadService.debugDispatchTabNavigation(previous: false);
-      await tester.pump();
-      expect(state.tabController.index, 0);
-      sheets.close();
-      await tester.pumpAndSettle();
-
-      GamepadService.debugDispatchTabNavigation(previous: false);
-      await tester.pump();
-      expect(state.tabController.index, 1);
-    });
-
-    testWidgets('disposing one tab screen preserves another owner registration', (tester) async {
-      late _ProbeState first;
-      late _ProbeState second;
-      await tester.pumpWidget(
-        Directionality(
-          textDirection: TextDirection.ltr,
-          child: Column(
-            children: [
-              _Probe(key: const ValueKey('first'), tabCount: 2, onState: (s) => first = s),
-              _Probe(key: const ValueKey('second'), tabCount: 2, onState: (s) => second = s),
-            ],
-          ),
-        ),
-      );
-
-      GamepadService.debugDispatchTabNavigation(previous: false);
-      await tester.pump();
-      expect(first.tabController.index, 1);
-      expect(second.tabController.index, 0);
-
-      await tester.pumpWidget(
-        Directionality(
-          textDirection: TextDirection.ltr,
-          child: _Probe(key: const ValueKey('second'), tabCount: 2, onState: (s) => second = s),
-        ),
-      );
-      GamepadService.debugDispatchTabNavigation(previous: false);
-      await tester.pump();
-
-      expect(second.tabController.index, 1);
     });
 
     testWidgets('tabChipFocusNodes drives tabCount; getTabChipFocusNode returns the right node', (tester) async {
@@ -225,12 +146,6 @@ void main() {
       expect(identical(state.tabController, original), isFalse);
       expect(state.tabController.length, 3);
       expect(state.tabController.index, 0);
-
-      // The original is disposed, while the owner-scoped registry points at
-      // the newly initialized controller.
-      GamepadService.debugDispatchTabNavigation(previous: false);
-      await tester.pump();
-      expect(state.tabController.index, 1);
     });
 
     testWidgets('onTabChanged fires when tabController.index changes', (tester) async {

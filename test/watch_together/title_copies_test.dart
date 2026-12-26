@@ -15,7 +15,6 @@ import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/media_version.dart';
 import 'package:plezy/media/title_copies.dart';
 import 'package:plezy/services/data_aggregation_service.dart';
-import 'package:plezy/services/jellyfin_api_cache.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/utils/external_ids.dart';
@@ -455,7 +454,6 @@ void main() {
       resetSharedPreferencesForTest();
       db = AppDatabase.forTesting(NativeDatabase.memory());
       PlexApiCache.initialize(db);
-      JellyfinApiCache.initialize(db);
       manager = MultiServerManager();
       service = DataAggregationService(manager);
     });

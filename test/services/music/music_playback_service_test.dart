@@ -1,11 +1,9 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:dart_discord_presence/dart_discord_presence.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/widgets.dart';
 import 'package:os_media_controls/os_media_controls.dart';
 import 'package:plezy/database/app_database.dart';
 import 'package:plezy/media/ids.dart';
@@ -15,20 +13,12 @@ import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/mpv/models.dart';
 import 'package:plezy/models/audio_channel_limit.dart';
-import 'package:plezy/models/companion_remote/remote_command.dart';
-import 'package:plezy/models/download_models.dart';
 import 'package:plezy/mpv/player/audio_rendering_mode.dart';
 import 'package:plezy/mpv/player/player.dart';
 import 'package:plezy/mpv/player/player_native.dart';
 import 'package:plezy/mpv/player/player_state.dart';
 import 'package:plezy/mpv/player/player_streams.dart';
-import 'package:plezy/providers/download_provider.dart';
-import 'package:plezy/providers/multi_server_provider.dart';
-import 'package:plezy/services/agent_control_protocol.dart';
-import 'package:plezy/services/agent_playback_commands.dart';
 import 'package:plezy/services/base_shared_preferences_service.dart';
-import 'package:plezy/services/companion_remote/companion_remote_receiver.dart';
-import 'package:plezy/services/discord_rpc_service.dart';
 import 'package:plezy/services/media_controls_manager.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/music/music_playback_service.dart';
@@ -36,14 +26,10 @@ import 'package:plezy/services/music/music_playback_service_impl.dart';
 import 'package:plezy/services/music/music_queue_controller.dart';
 import 'package:plezy/services/music/music_session_store.dart';
 import 'package:plezy/services/music/music_source_resolver.dart';
-import 'package:plezy/services/offline_watch_sync_service.dart';
 import 'package:plezy/services/playback_coordinator.dart';
 import 'package:plezy/services/settings_service.dart';
 import 'package:plezy/services/playback_launch_observer.dart';
-import 'package:provider/provider.dart';
-import '../../test_helpers/discord_rpc_fakes.dart';
 import '../../test_helpers/media_items.dart';
-import '../../test_helpers/multi_server_fixtures.dart';
 import '../../test_helpers/playback_report_fakes.dart';
 import '../../test_helpers/prefs.dart';
 
@@ -720,89 +706,6 @@ class _Harness {
   }
 }
 
-class _AgentDownloads extends Fake with ChangeNotifier implements DownloadProvider {
-  _AgentDownloads(this.track);
-  final MediaItem track;
-
-  @override
-  Future<MediaItem?> lookupOfflineMetadata(ServerId serverId, String itemId) async => track;
-
-  @override
-  Future<DownloadedMediaItem?> getCompletedDownload(String globalKey) async => DownloadedMediaItem(
-    id: 1,
-    serverId: track.serverId!,
-    ratingKey: track.id,
-    globalKey: track.globalKey,
-    type: 'track',
-    status: DownloadStatus.completed.index,
-    progress: 100,
-    downloadedBytes: 1,
-    retryCount: 0,
-    mediaIndex: 0,
-  );
-
-  @override
-  Future<String?> getVideoFilePath(String globalKey, {int? mediaIndex, String? mediaSourceId}) async => _urlFor(track);
-}
-
-class _AgentResume extends Fake with ChangeNotifier implements OfflineWatchSyncService {
-  final entered = Completer<void>();
-  final result = Completer<int?>();
-
-  @override
-  Future<int?> getLocalViewOffset(String globalKey, {String? clientScopeId}) {
-    entered.complete();
-    return result.future;
-  }
-}
-
-class _AgentLaunchHarness {
-  final commands = AgentPlaybackCommands();
-  late AgentCommandContext context;
-
-  Future<void> mount(WidgetTester tester, _Harness music, MediaItem track, {_AgentResume? resume}) async {
-    final servers = testMultiServerProvider(music.serverManager);
-    final downloads = _AgentDownloads(track);
-    addTearDown(() {
-      commands.dispose();
-      servers.dispose();
-      downloads.dispose();
-      resume?.dispose();
-    });
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider<MultiServerProvider>.value(value: servers),
-          ChangeNotifierProvider<DownloadProvider>.value(value: downloads),
-          ChangeNotifierProvider<MusicPlaybackService>.value(value: music.service),
-          if (resume != null) ChangeNotifierProvider<OfflineWatchSyncService>.value(value: resume),
-        ],
-        child: Builder(
-          builder: (buildContext) {
-            context = AgentCommandContext(
-              context: buildContext,
-              requestId: 'playback-regression',
-              sessionToken: 'profile',
-              hasProfile: true,
-              isCurrent: () => true,
-            );
-            return const SizedBox.shrink();
-          },
-        ),
-      ),
-    );
-  }
-
-  Future<Map<String, dynamic>> start(MediaItem track, {bool resume = false}) async =>
-      await commands.handle('playback.start', {
-            'serverId': track.serverId,
-            'itemId': track.id,
-            'offline': true,
-            'start': resume ? 'resume' : 'beginning',
-          }, context)
-          as Map<String, dynamic>;
-}
-
 void main() {
   // The impl registers a HardwareKeyboard handler for foreground media keys
   // (#1948), which needs the services binding.
@@ -1060,76 +963,6 @@ void main() {
     expect(observer.snapshot(), {'stage': 'cancelled', 'playing': false, 'buffering': false});
     expect(observer.ownsPlayback, isFalse);
     expect(observer.isCurrent, isTrue, reason: 'ending A observation must not invalidate B UI opens');
-  });
-
-  testWidgets('scoped stop cannot stop music that replaced the agent operation; unscoped stop can', (tester) async {
-    final agent = _AgentLaunchHarness();
-    await agent.mount(tester, h, t1);
-    await tester.runAsync(() async {
-      final accepted = await agent.start(t1);
-      await pumpEventQueue();
-      expect(h.service.currentTrack?.id, t1.id);
-      await h.playTracks([t2]);
-      h.player.setPosition(const Duration(seconds: 23));
-      final scope = {'operationId': accepted['operationId']};
-      final status = await agent.commands.handle('playback.status', scope, agent.context) as Map<String, dynamic>;
-      expect(status['stage'], 'cancelled');
-      expect(status.containsKey('positionMs'), isFalse);
-      await expectLater(
-        agent.commands.handle('playback.stop', scope, agent.context),
-        throwsA(isA<AgentControlException>().having((error) => error.code, 'code', 'operationChanged')),
-      );
-      expect(h.service.currentTrack?.id, t2.id);
-      expect(h.player.state.isActive, isTrue);
-      expect(h.player.stopCalls, 0);
-
-      await agent.commands.handle('playback.stop', const {}, agent.context);
-      expect(h.service.currentTrack, isNull);
-      expect(h.player.disposed, isTrue);
-    });
-  });
-
-  testWidgets('scoped stop still owns a completed parked agent track', (tester) async {
-    final agent = _AgentLaunchHarness();
-    await agent.mount(tester, h, t1);
-    await tester.runAsync(() async {
-      final accepted = await agent.start(t1);
-      await pumpEventQueue();
-      h.player.sourceStartedCtrl.add(const PlayerSourceStarted(7));
-      h.player.sourceReadyCtrl.add(const PlayerSourceReady(sourceId: 7, position: Duration.zero));
-      h.player.emitCompleted();
-      await pumpEventQueue();
-      final scope = {'operationId': accepted['operationId']};
-      final status = await agent.commands.handle('playback.status', scope, agent.context) as Map<String, dynamic>;
-      expect(status['stage'], 'completed');
-      final stopped = await agent.commands.handle('playback.stop', scope, agent.context) as Map<String, dynamic>;
-      expect(stopped['stage'], 'stopped');
-      expect(h.service.currentTrack, isNull);
-      expect(h.player.disposed, isTrue);
-    });
-  });
-
-  testWidgets('UI playback started during offline resume lookup is not replaced by an agent launch', (tester) async {
-    final agent = _AgentLaunchHarness();
-    // The launch runs in real async; create its gates in that zone too.
-    final resume = (await tester.runAsync(() async => _AgentResume()))!;
-    await agent.mount(tester, h, t1, resume: resume);
-    await tester.runAsync(() async {
-      final accepted = await agent.start(t1, resume: true);
-      await resume.entered.future;
-      await h.playTracks([t2]);
-      resume.result.complete(42000);
-      await pumpEventQueue();
-
-      final status =
-          await agent.commands.handle('playback.status', {'operationId': accepted['operationId']}, agent.context)
-              as Map<String, dynamic>;
-      expect(status['stage'], 'blocked');
-      expect(status['blocker'], 'playbackActive');
-      expect(h.service.currentTrack?.id, t2.id);
-      expect(h.player.openedUris, [_urlFor(t2)]);
-      expect(h.player.state.isActive, isTrue);
-    });
   });
 
   test('invalidating a launch during source resolution prevents native open', () async {
@@ -1847,91 +1680,6 @@ void main() {
       await pumpEventQueue();
       expect(await simulateKeyDownEvent(LogicalKeyboardKey.mediaPlayPause, platform: 'android'), isFalse);
       expect(await simulateKeyUpEvent(LogicalKeyboardKey.mediaPlayPause, platform: 'android'), isFalse);
-    });
-  });
-
-  group('companion remote transport', () {
-    test('remote transport buttons drive the live session until it stops', () async {
-      final receiver = CompanionRemoteReceiver.instance;
-      addTearDown(() => receiver.musicTransport = null);
-      await h.playTracks([t1, t2]);
-
-      receiver.handleCommand(const RemoteCommand(type: RemoteCommandType.nextTrack), null);
-      await pumpEventQueue();
-      expect(h.service.currentTrack?.id, 't2');
-
-      receiver.handleCommand(const RemoteCommand(type: RemoteCommandType.pause), null);
-      await pumpEventQueue();
-      expect(h.player.pauseCalls, 1);
-
-      await h.service.stop();
-      await pumpEventQueue();
-      expect(receiver.musicTransport, isNull);
-    });
-  });
-
-  group('Discord presence', () {
-    late FakeDiscordRPC rpc;
-    late DiscordRPCService rpcService;
-
-    setUp(() {
-      rpc = FakeDiscordRPC();
-      rpcService = DiscordRPCService.forTesting(rpcFactory: () => rpc);
-      DiscordRPCService.debugOverrideInstance(rpcService);
-      unawaited(rpcService.setEnabled(true));
-      rpc.emitReady();
-    });
-
-    tearDown(() {
-      DiscordRPCService.debugOverrideInstance(null);
-      unawaited(rpcService.dispose());
-    });
-
-    test('a session publishes Listening, withdraws on pause, returns on resume, and clears on stop', () async {
-      await h.playTracks([t1, t2]);
-
-      var presence = rpc.presences.last;
-      expect(presence.type, DiscordActivityType.listening);
-      expect(presence.details, 'Track t1');
-      expect(presence.state, 'Artist');
-      expect(presence.timestamps, isNotNull, reason: 'audible playback runs the progress bar');
-
-      final published = rpc.presences.length;
-      await h.service.pause();
-      await pumpEventQueue();
-      expect(rpc.clearPresenceCalls, 1, reason: 'a paused session can sit in the mini-player for hours');
-      expect(rpc.presences, hasLength(published));
-
-      await h.service.play();
-      await pumpEventQueue();
-      presence = rpc.presences.last;
-      expect(presence.details, 'Track t1');
-      expect(presence.timestamps, isNotNull);
-
-      h.player.emitTransition(_urlFor(t2));
-      await pumpEventQueue();
-      presence = rpc.presences.last;
-      expect(presence.details, 'Track t2');
-      expect(presence.timestamps, isNotNull);
-
-      // Regression: the player subscriptions are cancelled before the player
-      // stops, so no playing=false reaches the service — the teardown itself
-      // must clear presence or the last track sticks to the profile.
-      await h.service.stop();
-      expect(rpc.clearPresenceCalls, 2);
-    });
-
-    test('a queue that plays out withdraws the card', () async {
-      await h.playTracks([t1]);
-      expect(rpc.presences.last.timestamps, isNotNull);
-      final published = rpc.presences.length;
-
-      h.player.emitCompleted();
-      await pumpEventQueue();
-
-      expect(h.service.status, MusicPlaybackStatus.paused);
-      expect(rpc.clearPresenceCalls, isPositive);
-      expect(rpc.presences, hasLength(published));
     });
   });
 

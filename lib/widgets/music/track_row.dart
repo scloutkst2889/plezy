@@ -7,13 +7,10 @@ import '../../focus/input_mode_tracker.dart';
 import '../../focus/key_event_utils.dart';
 import '../../media/media_item.dart';
 import '../../mixins/context_menu_tap_mixin.dart';
-import '../../models/download_models.dart';
-import '../../providers/download_provider.dart';
 import '../../services/music/music_playback_service.dart';
 import '../../theme/mono_tokens.dart';
 import '../../utils/formatters.dart';
 import '../app_icon.dart';
-import '../download_status_icon.dart';
 import '../media_context_menu.dart';
 import 'equalizer_icon.dart';
 
@@ -305,40 +302,5 @@ class _TrackDownloadStatus extends StatelessWidget {
   const _TrackDownloadStatus({required this.item});
 
   @override
-  Widget build(BuildContext context) {
-    // Graceful no-op when no DownloadProvider is in scope (tests, playback
-    // queue contexts) or the item can't have a download record.
-    if (item.serverId == null || context.read<DownloadProvider?>() == null) {
-      return const SizedBox.shrink();
-    }
-
-    return Selector<DownloadProvider, (DownloadStatus?, double?, bool)>(
-      selector: (_, p) {
-        final progress = p.getProgress(item.globalKey);
-        return (progress?.status, progress?.progressPercent, p.isQueueing(item.globalKey));
-      },
-      builder: (context, slice, _) {
-        final (status, progressPercent, isQueueing) = slice;
-        final mutedBase = tokens(context).textMuted;
-
-        final Widget? icon;
-        if (isQueueing) {
-          icon = DownloadQueueingSpinner(size: 12, color: mutedBase);
-        } else if (status != null) {
-          icon = DownloadStatusIcon(
-            status: status,
-            size: status == DownloadStatus.downloading ? 14 : 12,
-            variant: DownloadStatusIconVariant.muted,
-            mutedBase: mutedBase,
-            progress: progressPercent,
-          );
-        } else {
-          icon = null;
-        }
-
-        if (icon == null) return const SizedBox.shrink();
-        return Padding(padding: const EdgeInsets.only(left: 8), child: icon);
-      },
-    );
-  }
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }

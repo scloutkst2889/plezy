@@ -1,6 +1,4 @@
 import 'dart:async';
-import '../media/ids.dart';
-import '../media/media_server_client.dart';
 import '../navigation/main_screen_scope.dart';
 import '../navigation/page_refresh_shortcut.dart';
 import 'dart:io' show Platform, exit;
@@ -18,14 +16,12 @@ import 'package:window_manager/window_manager.dart';
 import '../i18n/strings.g.dart';
 import '../services/app_exit_service.dart';
 import '../services/tvos_system_navigation_service.dart';
-import '../services/update_service.dart';
 import '../utils/app_logger.dart';
 import '../widgets/auth_error_banner.dart';
 import '../widgets/app_icon.dart';
 import '../utils/iphone_duo.dart';
 import '../utils/platform_detector.dart';
 import '../utils/snackbar_helper.dart';
-import '../utils/update_dialog.dart';
 import '../utils/video_player_navigation.dart';
 import '../mixins/mounted_set_state_mixin.dart';
 import '../mixins/refreshable.dart';
@@ -41,7 +37,6 @@ import '../profiles/plex_home_service.dart';
 import '../profiles/profile_selection_policy.dart';
 import '../providers/catalog_sources_provider.dart';
 import '../providers/account_preferences_controller.dart';
-import '../providers/download_provider.dart';
 import '../providers/multi_server_provider.dart';
 import '../providers/hidden_libraries_provider.dart';
 import '../providers/libraries_provider.dart';
@@ -54,10 +49,7 @@ import '../services/multi_server_manager.dart';
 import '../services/offline_watch_sync_service.dart';
 import '../services/settings_service.dart';
 import '../providers/offline_mode_provider.dart';
-import '../services/companion_remote/companion_remote_host_controller.dart';
-import '../services/companion_remote/companion_remote_receiver.dart';
 import '../services/fullscreen_state_manager.dart';
-import '../providers/companion_remote_provider.dart';
 import '../utils/desktop_window_padding.dart';
 import '../services/deep_links/deep_link_launcher.dart';
 import '../services/deep_links/deep_link_service.dart';
@@ -70,12 +62,11 @@ import '../focus/covered_route_focus_boundary.dart';
 import '../focus/dpad_navigator.dart';
 import '../focus/key_event_utils.dart';
 import 'discover_screen.dart';
+import 'dashboard/plex_server_dashboard_screen.dart';
 import 'explore_screen.dart';
 import 'libraries/library_quick_picker_sheet.dart';
 import 'libraries/libraries_screen.dart';
-import 'livetv/live_tv_screen.dart';
 import 'search_screen.dart';
-import 'downloads/downloads_screen.dart';
 import 'settings/settings_screen.dart';
 import 'profile/profile_switch_screen.dart';
 import 'video_player_screen.dart';
@@ -424,22 +415,19 @@ class _MainScreenState extends State<MainScreen>
   /// Last selected online tab (restored when coming back online after an offline fallback)
   NavigationTabId? _lastOnlineTabId;
 
-  /// A preferred startup section (Live TV or Explore) that wasn't visible yet
+  /// A preferred startup section (Explore) that wasn't visible yet
   /// at cold start because servers bind and catalog sources hydrate
   /// asynchronously. Applied once it becomes available (see
   /// [_applyPendingStartupTab]); cleared on any explicit selection.
   NavigationTabId? _pendingStartupTab;
 
-  /// Whether we auto-switched to Downloads because the previous tab was unavailable offline
-  bool _autoSwitchedToDownloads = false;
-
   OfflineModeProvider? _offlineModeProvider;
-  MultiServerProvider? _multiServerProvider;
   CatalogSourcesProvider? _catalogSourcesProvider;
+  MultiServerProvider? _multiServerProvider;
   ValueListenable<bool>? _showExploreTabListenable;
   RouteObserver<PageRoute<dynamic>>? _profileRouteObserver;
-  bool _lastHasLiveTv = false;
   bool _lastHasExplore = false;
+  bool _lastHasDashboard = false;
 
   /// Whether a reconnection attempt is in progress
   bool _isReconnecting = false;
@@ -506,24 +494,8 @@ class _MainScreenState extends State<MainScreen>
   bool _wasBindingPrev = false;
   bool _hadProfiles = false;
 
-  /// Subscription to MultiServerManager status changes. Held for the
-  /// MainScreen lifetime (cancelled in dispose) so queued downloads resume
-  /// whenever a server comes online — first connect after launch or a later
-  /// reconnect (legacy main.dart used to do the launch half from SetupScreen
-  /// before navigating).
-  StreamSubscription<Map<String, bool>>? _serverStatusSub;
-
-  /// Online-server snapshot covered by the last queued-download resume. A
-  /// server missing from the latest snapshot drops out of the set, so a
-  /// disconnect/reconnect surfaces it as newly online again and triggers a
-  /// fresh resume for rows the queue drain skipped while it was away.
-  final Set<String> _resumeCoveredServerIds = {};
-
-  /// Listener that fires when [ActiveProfileBinder] settles (Plex *and*
-  /// Jellyfin both bound). Drives the once-per-launch priming of
-  /// LibrariesProvider + watch sync + tab fullRefresh — wiring this off
-  /// the first online-server emission instead would prime before
-  /// Jellyfin gets added, leaving its libraries out of the navbar.
+  /// Listener that fires when [ActiveProfileBinder] settles. Drives the
+  /// once-per-launch priming of LibrariesProvider + watch sync + tab fullRefresh.
   VoidCallback? _bindingSettleListener;
   bool _startupServicesPrimed = false;
   Timer? _startupSettleTimeout;
@@ -553,27 +525,20 @@ class _MainScreenState extends State<MainScreen>
       windowManager.setPreventClose(true);
     }
 
-    // Synchronize _lastHasLiveTv with provider before building screens
-    // so _buildScreens and _hasLiveTv getter agree from the start.
-    try {
-      _lastHasLiveTv = context.read<MultiServerProvider>().hasLiveTv;
-    } catch (_) {
-      _lastHasLiveTv = false;
-    }
     try {
       _lastHasExplore = context.read<CatalogSourcesProvider>().hasAnySource && _showExploreTabSetting;
     } catch (_) {
       _lastHasExplore = false;
     }
-    // Re-evaluate Explore tab visibility when the appearance toggle flips
-    // mid-session; the catalog-sources listener covers source changes.
+    try {
+      _lastHasDashboard = context.read<MultiServerProvider>().hasOwnedOnlinePlexServers;
+    } catch (_) {
+      _lastHasDashboard = false;
+    }
     _showExploreTabListenable = SettingsService.instanceOrNull?.listenable(SettingsService.showExploreTab);
     _showExploreTabListenable?.addListener(_handleCatalogSourcesChanged);
     _currentTab = _defaultTabForMode(_isOffline);
     _lastOnlineTabId = _isOffline ? null : NavigationTabId.discover;
-    _autoSwitchedToDownloads = _isOffline && _currentTab == NavigationTabId.downloads;
-    // If the preferred startup section isn't visible yet (e.g. Live TV before
-    // servers finish binding), remember it and switch once it becomes available.
     final preferredStartup = SettingsService.instanceOrNull?.read(SettingsService.startupSection);
     _pendingStartupTab = (!_isOffline && preferredStartup != null && preferredStartup != _currentTab)
         ? preferredStartup
@@ -635,28 +600,16 @@ class _MainScreenState extends State<MainScreen>
         // Ensure first login (or any unset profile state) requires explicit selection.
         await _promptForInitialProfileSelection();
         if (!mounted) return;
-
-        // Auto-start companion remote server once the active profile is known.
-        if (_companionRemoteSetup) {
-          unawaited(_autoStartCompanionRemoteServer());
-        }
       }
 
       // Links act once the profile is settled and its preferences are loaded.
       _attachDeepLinks();
 
-      // Focus content initially (replaces autofocus which caused focus stealing issues)
-      // Skip if profile selection is on top — it manages its own focus. A
-      // session remounted under the root picker (another profile chosen)
-      // gets this claim when the picker pops instead of losing it (#2817).
       if (!_isSidebarFocused && !_isShowingProfileSelection) {
         CoveredRouteFocusBoundary.requestInitialFocus(context, _contentFocusScope);
       }
 
       _updateTvosMenuPassthrough();
-
-      // Check for updates on startup
-      unawaited(_checkForUpdatesOnStartup());
     });
   }
 
@@ -706,36 +659,15 @@ class _MainScreenState extends State<MainScreen>
       unawaited(_primeOnlineServices(manager));
     }
 
-    void tryDownloadResume() {
-      // Wait for any online client before firing the resume — the download
-      // pipeline is backend-neutral (resumeQueuedDownloads accepts a
-      // MediaServerClient and per-item resolution picks up the right
-      // backend), so a Jellyfin-only setup can resume too.
-      final onlineClients = manager.onlineClients;
-      _resumeQueuedDownloadsForServers(onlineClients.keys.toSet(), onlineClients.values.firstOrNull);
-    }
-
-    // Listen for binding-settle so the once-only priming runs after both
-    // Plex and Jellyfin are wired up.
     _bindingSettleListener = () => primeServicesOnBindingSettle();
     activeProfile.addListener(_bindingSettleListener!);
 
-    // Defence in depth: prime libraries, watch sync, and downloads after a
-    // hard ceiling so a hung bind path can't hold them back indefinitely.
     _startupSettleTimeout?.cancel();
     _startupSettleTimeout = Timer(_startupSettleFallback, () {
       primeServicesOnBindingSettle(fromTimeout: true);
     });
 
-    // Fast paths: binder may have already settled / first server may
-    // already be online (binder finished before this microtask).
     primeServicesOnBindingSettle();
-    tryDownloadResume();
-
-    // Held for the MainScreen lifetime (cancelled in dispose): every status
-    // change re-checks the resume so a server that connects late — or drops
-    // and reconnects — re-drives the queue for rows skipped while offline.
-    _serverStatusSub = manager.statusStream.listen((_) => tryDownloadResume());
   }
 
   /// Shared online-entry hook for cold startup and reconnect-from-offline.
@@ -751,49 +683,11 @@ class _MainScreenState extends State<MainScreen>
         await lp.loadLibraries();
         if (!mounted) return;
         context.read<OfflineWatchSyncService>().onServersConnected();
-        unawaited(context.read<DownloadProvider>().refreshMetadataFromCache());
-        _resumeQueuedDownloadsForServers(
-          mp.onlineServerIds.toSet(),
-          mp.onlineServerIds.map((id) => mp.getClientForServer(ServerId(id))).nonNulls.firstOrNull,
-        );
       }
     }
 
     if (!mounted) return;
     _primeContentTabs();
-  }
-
-  /// Resume queued downloads for servers the last resume didn't cover,
-  /// shared by the startup status-stream path and [_primeOnlineServices] —
-  /// each caller resolves its own view of online server ids plus a candidate
-  /// client (unfiltered manager view vs the visibility-filtered provider)
-  /// and hands them here. Replacing (not accumulating) the covered snapshot
-  /// means a disconnected server drops out and its reconnect counts as newly
-  /// online again. No-op while nothing new is online or no client resolves;
-  /// per-item client resolution inside the drain picks the right server.
-  /// The newly online servers also refresh their downloads' collection
-  /// membership.
-  void _resumeQueuedDownloadsForServers(Set<String> onlineServerIds, MediaServerClient? onlineClient) {
-    final newlyOnline = onlineServerIds.difference(_resumeCoveredServerIds);
-    if (!mounted || newlyOnline.isEmpty || onlineClient == null) {
-      // Drop servers that went offline so their reconnect counts as newly
-      // online, but never mark servers covered that no resume actually saw —
-      // a null client here would otherwise swallow their trigger for good.
-      _resumeCoveredServerIds.retainAll(onlineServerIds);
-      return;
-    }
-    _resumeCoveredServerIds
-      ..clear()
-      ..addAll(onlineServerIds);
-    final downloadProvider = context.read<DownloadProvider>();
-    final serverManager = context.read<MultiServerProvider>().serverManager;
-    unawaited(
-      downloadProvider.ensureInitialized().then((_) {
-        if (!mounted) return;
-        downloadProvider.resumeQueuedDownloads(onlineClient);
-        unawaited(downloadProvider.syncDownloadCollections(serverManager, newlyOnline));
-      }),
-    );
   }
 
   void _onActiveProfileChanged() {
@@ -887,37 +781,6 @@ class _MainScreenState extends State<MainScreen>
     if (_deepLinkSession case final session?) DeepLinkService.instance.detach(session);
   }
 
-  Future<void> _checkForUpdatesOnStartup() async {
-    if (!mounted) return;
-
-    final settingsService = await SettingsService.getInstance();
-    if (!settingsService.read(SettingsService.autoCheckUpdatesOnStartup)) return;
-
-    // Native updater (Sparkle/WinSparkle) handles everything — skip Flutter dialog
-    if (UpdateService.useNativeUpdater) {
-      await UpdateService.checkForUpdatesNative(inBackground: true);
-      return;
-    }
-
-    try {
-      final updateInfo = await UpdateService.checkForUpdatesOnStartup();
-
-      if (updateInfo != null && updateInfo['hasUpdate'] == true && mounted) {
-        await _showUpdateDialog(updateInfo);
-      }
-    } catch (e) {
-      appLogger.e('Error checking for updates', error: e);
-    }
-  }
-
-  Future<void> _showUpdateDialog(Map<String, dynamic> updateInfo) => showUpdateAvailableDialog(
-    context,
-    updateInfo,
-    title: t.update.available,
-    dismissLabel: t.common.later,
-    showSkipVersion: true,
-  );
-
   /// Lets the Watch Together room open its file when no player is open.
   void _setupWatchTogetherCallback() {
     try {
@@ -941,16 +804,12 @@ class _MainScreenState extends State<MainScreen>
     }
   }
 
-  bool _companionRemoteSetup = false;
   WatchTogetherProvider? _watchTogether;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
 
-    // Listen for offline/online transitions to refresh navigation & screens.
-    // If the provider already observed a failed bind before this listener
-    // attached, mirror that missed state after build.
     final provider = context.read<OfflineModeProvider?>();
     if (provider != null && provider != _offlineModeProvider) {
       _offlineModeProvider?.removeListener(_handleOfflineStatusChanged);
@@ -963,16 +822,6 @@ class _MainScreenState extends State<MainScreen>
       }
     }
 
-    // Listen for Live TV / DVR availability changes
-    final multiServer = context.read<MultiServerProvider>();
-    if (multiServer != _multiServerProvider) {
-      _multiServerProvider?.removeListener(_handleLiveTvChanged);
-      _multiServerProvider = multiServer;
-      _multiServerProvider!.addListener(_handleLiveTvChanged);
-    }
-
-    // Listen for catalog sources (Explore tab) appearing/disappearing when a
-    // provider like Trakt is connected or disconnected mid-session.
     final catalogSources = context.read<CatalogSourcesProvider>();
     if (catalogSources != _catalogSourcesProvider) {
       _catalogSourcesProvider?.removeListener(_handleCatalogSourcesChanged);
@@ -980,10 +829,11 @@ class _MainScreenState extends State<MainScreen>
       _catalogSourcesProvider!.addListener(_handleCatalogSourcesChanged);
     }
 
-    // Wire up Companion Remote command routing (host devices only, once)
-    if (!_companionRemoteSetup && PlatformDetector.shouldActAsRemoteHost(context)) {
-      _companionRemoteSetup = true;
-      _setupCompanionRemote();
+    final multiServer = context.read<MultiServerProvider?>();
+    if (multiServer != _multiServerProvider) {
+      _multiServerProvider?.removeListener(_handleOwnedServersChanged);
+      _multiServerProvider = multiServer;
+      _multiServerProvider?.addListener(_handleOwnedServersChanged);
     }
 
     _miniPlayerInsets = context.read<MiniPlayerInsetController?>();
@@ -999,64 +849,6 @@ class _MainScreenState extends State<MainScreen>
     }
   }
 
-  void _setupCompanionRemote() {
-    final companionRemote = context.read<CompanionRemoteProvider>();
-    companionRemote.onCommandReceived = (command) {
-      if (mounted) {
-        CompanionRemoteReceiver.instance.handleCommand(command, context);
-      }
-    };
-
-    final receiver = CompanionRemoteReceiver.instance;
-    receiver.navigationOwner = this;
-    receiver.onTabNext = () {
-      final tabs = _getVisibleTabs(_isOffline);
-      final idx = tabs.indexWhere((t) => t.id == _currentTab);
-      if (idx >= 0) _selectTab(tabs[(idx + 1) % tabs.length].id);
-    };
-    receiver.onTabPrevious = () {
-      final tabs = _getVisibleTabs(_isOffline);
-      final idx = tabs.indexWhere((t) => t.id == _currentTab);
-      if (idx >= 0) _selectTab(tabs[(idx - 1 + tabs.length) % tabs.length].id);
-    };
-    receiver.onTabDiscover = () => _selectTab(NavigationTabId.discover);
-    receiver.onTabLibraries = () => _selectTab(NavigationTabId.libraries);
-    receiver.onTabSearch = () => _selectTab(NavigationTabId.search);
-    receiver.onTabDownloads = () => _selectTab(NavigationTabId.downloads);
-    receiver.onTabSettings = () => _selectTab(NavigationTabId.settings);
-    receiver.onHome = () {
-      final tabs = _getVisibleTabs(_isOffline);
-      if (tabs.isEmpty) return;
-      _selectTab(tabs.first.id);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _sideNavKey.currentState?.focusHomeItem();
-      });
-    };
-    receiver.onSearchAction = (query) {
-      final trimmed = query?.trim() ?? '';
-      final hasQuery = trimmed.isNotEmpty;
-      // With a query, don't focus the input (which would auto-open the TV
-      // keyboard); submitSearchQuery runs the search and focuses results.
-      _selectTab(NavigationTabId.search, focusSearchInput: !hasQuery);
-      if (hasQuery) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _onScreen<SearchInputFocusable>(NavigationTabId.search, (screen) => screen.submitSearchQuery(trimmed));
-        });
-      }
-    };
-  }
-
-  Future<void> _autoStartCompanionRemoteServer() async {
-    try {
-      final settings = await SettingsService.getInstance();
-      if (!settings.read(SettingsService.enableCompanionRemoteServer)) return;
-      if (!mounted) return;
-      await startCompanionRemoteHost(context);
-    } catch (e) {
-      appLogger.e('CompanionRemote: Failed to auto-start server', error: e);
-    }
-  }
-
   @override
   void dispose() {
     if (_watchTogether?.navigatorOpener == _navigateToWatchTogetherMedia) _watchTogether?.navigatorOpener = null;
@@ -1067,14 +859,13 @@ class _MainScreenState extends State<MainScreen>
       windowManager.setPreventClose(false);
     }
     _offlineModeProvider?.removeListener(_handleOfflineStatusChanged);
-    _multiServerProvider?.removeListener(_handleLiveTvChanged);
     _catalogSourcesProvider?.removeListener(_handleCatalogSourcesChanged);
+    _multiServerProvider?.removeListener(_handleOwnedServersChanged);
     _showExploreTabListenable?.removeListener(_handleCatalogSourcesChanged);
     if (_bindingSettleListener != null) {
       _activeProfileForListener?.removeListener(_bindingSettleListener!);
     }
     _activeProfileForListener?.removeListener(_onActiveProfileChanged);
-    _serverStatusSub?.cancel();
     _startupSettleTimeout?.cancel();
     _startupSettleTimeout = null;
     _sidebarFocusScope.dispose();
@@ -1082,23 +873,6 @@ class _MainScreenState extends State<MainScreen>
     _contentFocusScope.dispose();
     _setTvosMenuPassthrough(false);
 
-    // Clean up only callbacks still owned by this screen. A replacement
-    // MainScreen may already have installed its callbacks this frame.
-    if (_companionRemoteSetup) {
-      final receiver = CompanionRemoteReceiver.instance;
-      if (identical(receiver.navigationOwner, this)) {
-        receiver.onTabNext = null;
-        receiver.onTabPrevious = null;
-        receiver.onTabDiscover = null;
-        receiver.onTabLibraries = null;
-        receiver.onTabSearch = null;
-        receiver.onTabDownloads = null;
-        receiver.onTabSettings = null;
-        receiver.onHome = null;
-        receiver.onSearchAction = null;
-        receiver.navigationOwner = null;
-      }
-    }
     // A replacement MainScreen may already have attached its session.
     _detachDeepLinks();
 
@@ -1149,28 +923,17 @@ class _MainScreenState extends State<MainScreen>
       unawaited(context.read<SeerrAccountProvider?>()?.refreshUser());
     }
     final isMobilePlatform = Platform.isAndroid || Platform.isIOS;
-    // Short-circuit on resumedFromBackground: the provider is lazy and
-    // otherwise unused on phones, so an unconditional read would create it
-    // on the first lifecycle event for users who never open the remote.
-    // Driving counts a remote that is still `reconnecting` (isInSession, not
-    // isConnected): on resume the held reconnect cycle means the session is
-    // typically still `reconnecting` (#2035).
-    final isDrivingCompanionRemote =
-        resumedFromBackground && context.read<CompanionRemoteProvider>().isDrivingRemoteSession;
     final showProfileSelection = shouldShowProfileSelectionOnResume(
       resumedFromBackground: resumedFromBackground,
       isOffline: _isOffline,
       alreadyShowingProfileSelection: _isShowingProfileSelection,
       isMobilePlatform: isMobilePlatform,
-      isDrivingCompanionRemote: isDrivingCompanionRemote,
+      isDrivingCompanionRemote: false,
     );
-    // One line per real resume, so an exported log shows why a resume did or
-    // did not ask for a profile (#3076).
     if (resumedFromBackground) {
       appLogger.d(
         'Resume profile prompt: show=$showProfileSelection (offline=$_isOffline, '
-        'pickerShowing=$_isShowingProfileSelection, mobilePlatform=$isMobilePlatform, '
-        'drivingRemote=$isDrivingCompanionRemote)',
+        'pickerShowing=$_isShowingProfileSelection, mobilePlatform=$isMobilePlatform)',
       );
     }
     if (showProfileSelection) _showProfileSelectionOnResume();
@@ -1256,9 +1019,8 @@ class _MainScreenState extends State<MainScreen>
         onLibraryOrderChanged: _onLibraryOrderChanged,
         onLibrarySelected: _handleLibrariesScreenSelected,
       ),
-      NavigationTabId.liveTv => LiveTvScreen(key: _screenKeys[tab]),
       NavigationTabId.search => SearchScreen(key: _screenKeys[tab]),
-      NavigationTabId.downloads => DownloadsScreen(key: _screenKeys[tab]),
+      NavigationTabId.dashboard => PlexServerDashboardScreen(key: _screenKeys[tab]),
       NavigationTabId.settings => SettingsScreen(key: _screenKeys[tab]),
     };
   }
@@ -1273,8 +1035,8 @@ class _MainScreenState extends State<MainScreen>
 
   NavigationTabId _defaultTabForMode(bool isOffline) => NavigationTab.resolveDefaultTab(
     isOffline: isOffline,
-    hasLiveTv: _hasLiveTv,
     hasExplore: _lastHasExplore,
+    hasDashboard: _lastHasDashboard,
     preferredStartup: SettingsService.instanceOrNull?.read(SettingsService.startupSection),
   );
 
@@ -1337,15 +1099,6 @@ class _MainScreenState extends State<MainScreen>
     }
   }
 
-  void _handleLiveTvChanged() {
-    final hasLiveTv = _multiServerProvider?.hasLiveTv ?? false;
-    if (hasLiveTv == _lastHasLiveTv) return;
-    _lastHasLiveTv = hasLiveTv;
-
-    _handleTabAvailabilityChanged();
-    _applyPendingStartupTab();
-  }
-
   /// A deferred startup section just became available — switch to it via
   /// _selectTab so it gets the usual visibility and focus handling.
   /// _selectTab clears _pendingStartupTab.
@@ -1365,6 +1118,14 @@ class _MainScreenState extends State<MainScreen>
 
     _handleTabAvailabilityChanged();
     _applyPendingStartupTab();
+  }
+
+  void _handleOwnedServersChanged() {
+    final hasDashboard = _multiServerProvider?.hasOwnedOnlinePlexServers ?? false;
+    if (hasDashboard == _lastHasDashboard) return;
+    _lastHasDashboard = hasDashboard;
+
+    _handleTabAvailabilityChanged();
   }
 
   void _handleOfflineStatusChanged() {
@@ -1388,26 +1149,13 @@ class _MainScreenState extends State<MainScreen>
       _selectedLibraryGlobalKey = _isOffline ? null : _selectedLibraryGlobalKey;
 
       if (_isOffline) {
-        // Remember the online tab so we can restore it when reconnecting.
         if (!wasOffline) {
           _lastOnlineTabId = previousTab;
         }
-
-        final normalizedTab = _normalizeTabForMode(_currentTab, _isOffline);
-        _currentTab = normalizedTab;
-
-        // Track if we auto-switched to Downloads because the previous tab was unavailable.
-        _autoSwitchedToDownloads =
-            previousTab != NavigationTabId.downloads && normalizedTab == NavigationTabId.downloads;
+        _currentTab = _normalizeTabForMode(_currentTab, _isOffline);
       } else {
-        // Coming back online: restore the last online tab if we forced a switch to Downloads.
-        if (_autoSwitchedToDownloads) {
-          final restoredTab = _lastOnlineTabId ?? NavigationTabId.discover;
-          _currentTab = _normalizeTabForMode(restoredTab, _isOffline);
-        } else {
-          _currentTab = _normalizeTabForMode(_currentTab, _isOffline);
-        }
-        _autoSwitchedToDownloads = false;
+        final restoredTab = wasOffline ? (_lastOnlineTabId ?? _currentTab) : _currentTab;
+        _currentTab = _normalizeTabForMode(restoredTab, _isOffline);
       }
       _mountedTabs.add(_currentTab);
       _screens = _buildScreens(_isOffline);
@@ -1785,9 +1533,6 @@ class _MainScreenState extends State<MainScreen>
     if (multiServerProvider.serverManager.serverIds.isNotEmpty) {
       if (!mounted) return;
       context.read<OfflineWatchSyncService>().onServersConnected();
-      // Profile switches re-bind connections — give DownloadProvider a chance
-      // to repopulate metadata that the per-backend caches now resolve.
-      unawaited(context.read<DownloadProvider>().refreshMetadataFromCache());
       librariesProvider.initialize(multiServerProvider.aggregationService);
       await librariesProvider.refresh();
     }
@@ -1813,9 +1558,6 @@ class _MainScreenState extends State<MainScreen>
       _pendingStartupTab = null;
       if (!_isOffline) {
         _lastOnlineTabId = tab;
-      } else if (previousTab != tab) {
-        // User made an explicit offline selection, so don't auto-restore later.
-        _autoSwitchedToDownloads = false;
       }
     });
     _updateTvosMenuPassthrough();
@@ -1946,13 +1688,12 @@ class _MainScreenState extends State<MainScreen>
         });
   }
 
-  /// Whether the Live TV tab is currently visible
-  /// Use the synchronized value so screens list and nav bar always agree.
-  /// Updated by _handleLiveTvChanged when the provider notifies.
-  bool get _hasLiveTv => _lastHasLiveTv;
-
   List<NavigationTab> _getVisibleTabs(bool isOffline) {
-    return NavigationTab.getVisibleTabs(isOffline: isOffline, hasLiveTv: _hasLiveTv, hasExplore: _lastHasExplore);
+    return NavigationTab.getVisibleTabs(
+      isOffline: isOffline,
+      hasExplore: _lastHasExplore,
+      hasDashboard: _lastHasDashboard,
+    );
   }
 
   List<NavigationTab> _getBottomNavigationTabs(BuildContext context) {

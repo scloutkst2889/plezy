@@ -5,7 +5,6 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 
 import '../database/app_database.dart';
-import '../database/download_operations.dart';
 import '../media/media_item.dart';
 import '../media/media_kind.dart';
 import '../media/media_server_client.dart';
@@ -79,11 +78,6 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
   double getWatchedThreshold(ServerId serverId) {
     final client = _serverManager.getClient(serverId);
     if (client is PlexClient && client.serverPrefs.isNotEmpty) {
-      return client.watchedThreshold;
-    }
-    if (client != null && client.backend.usesMediaBrowserApi) {
-      // MediaBrowser clients expose the fixed threshold that mirrors their
-      // wire-protocol behaviour.
       return client.watchedThreshold;
     }
     // No client bound (offline) or Plex prefs not loaded yet — use the
@@ -559,21 +553,9 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
     }
   }
 
-  Future<String?> _clientScopeIdForItem(ServerId serverId, String itemId) async {
-    // A downloaded row's clientScopeId is a cache/source hint, not an owner.
-    // Offline watch actions are user-owned, so a new local action follows the
-    // currently active scoped client. Once queued, _clientForAction replays
-    // that exact scope even if the active user changes later.
+  Future<String?> _clientScopeIdForItem(ServerId serverId, String _) async {
     final client = _serverManager.getClient(serverId);
-    final activeScopeId = resolveActiveClientScopeId(serverId: serverId, cacheServerId: client?.cacheServerId);
-    if (activeScopeId != null) return activeScopeId;
-    final download = await _database.getDownloadedMedia(buildGlobalKey(ServerId(serverId), itemId));
-    final downloadedScope = resolveActiveClientScopeId(serverId: serverId, cacheServerId: download?.clientScopeId);
-    final profileId = _activeProfileId;
-    if (downloadedScope != null && isPlexProfileScopeId(downloadedScope) && profileId != null && profileId.isNotEmpty) {
-      return buildPlexProfileScopeId(serverId: serverId, profileId: profileId);
-    }
-    return downloadedScope;
+    return resolveActiveClientScopeId(serverId: serverId, cacheServerId: client?.cacheServerId);
   }
 
   Future<({MediaServerClient client, String? clientScopeId})?> _clientForAction(OfflineWatchProgressItem action) async {
@@ -587,13 +569,6 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
     }
     final client = _serverManager.getClient(ServerId(action.serverId));
     if (client == null) return null;
-    if (client.backend.usesMediaBrowserApi && client.cacheServerId != action.serverId) {
-      appLogger.w(
-        'Refusing to sync unscoped MediaBrowser action ${action.id} for ${action.serverId}:${action.ratingKey}; '
-        'no queued client scope is available',
-      );
-      return null;
-    }
     return (client: client, clientScopeId: action.clientScopeId);
   }
 
@@ -636,37 +611,7 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
     return resolveActiveClientScopeId(serverId: serverId, cacheServerId: client?.cacheServerId);
   }
 
-  Future<MediaServerClient?> _clientForDownloadScope(ServerId serverId, String? clientScopeId) async {
-    if (clientScopeId != null && clientScopeId.isNotEmpty) {
-      return _serverManager.getClientByScope(clientScopeId);
-    }
-    return _serverManager.getClient(serverId);
-  }
-
-  Future<T?> _withOnlineClientForDownloadScope<T>(
-    ServerId serverId,
-    String? clientScopeId,
-    Future<T> Function(MediaServerClient client) callback,
-  ) async {
-    final client = await _clientForDownloadScope(ServerId(serverId), clientScopeId);
-    if (client == null) {
-      appLogger.d('No client for server $serverId scope $clientScopeId, skipping');
-      return null;
-    }
-
-    if (!_serverManager.isClientOnline(ServerId(serverId), clientScopeId: clientScopeId)) {
-      appLogger.d('Server $serverId scope $clientScopeId is offline, skipping');
-      return null;
-    }
-
-    return callback(client);
-  }
-
-  /// Sync a single action to the server.
-  ///
-  /// Uses the neutral [MediaServerClient] surface so Jellyfin's
-  /// `/UserPlayedItems/{id}` and `/Sessions/Playing*` endpoints receive
-  /// the same queued state Plex's `/:/scrobble` and `/:/timeline` do.
+  /// Sync a single action to the Plex server.
   Future<_OfflineWatchReplayResult> _syncAction(
     MediaServerClient client,
     OfflineWatchProgressItem action, {
@@ -709,27 +654,15 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
         break;
 
       case 'progress':
-        // Push resumable progress, or a completed offline playback.
-        // `/Sessions/Playing/Stopped` ignores events without an open session
-        // row, so MediaBrowser backends still get a lightweight Started call.
         if (action.viewOffset != null) {
           final duration = action.duration == null ? null : Duration(milliseconds: action.duration!);
           final position = action.shouldMarkWatched && duration != null
               ? duration
               : Duration(milliseconds: action.viewOffset!);
-          // MediaBrowser ignores a stop for a session it never opened, so its
-          // Started call is a precondition for persistence, not best effort.
-          final requiresOpenSession = client.backend.usesMediaBrowserApi;
-          var startedSucceeded = !requiresOpenSession;
-          if (!action.shouldMarkWatched || requiresOpenSession) {
+          if (!action.shouldMarkWatched) {
             try {
               await client.reportPlaybackStarted(itemId: action.ratingKey, position: position, duration: duration);
-              startedSucceeded = true;
             } catch (e) {
-              // Plex sometimes 5xxs the start when nothing follows; there the
-              // stop call is the one that persists the resume position, so
-              // continue. On MediaBrowser the stop will be dropped, so the
-              // action must stay queued for a later attempt.
               appLogger.d('Offline progress: started call failed (continuing)', error: e);
             }
           }
@@ -741,13 +674,10 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
               recordedAt: DateTime.fromMillisecondsSinceEpoch(action.updatedAt),
             ),
           );
-          persisted = startedSucceeded;
+          persisted = true;
         }
 
         if (action.shouldMarkWatched) {
-          // MediaBrowser persists the played state from the stopped report.
-          // Plex still needs the explicit transport call, but replay must not
-          // emit another semantic event for an action already emitted offline.
           if (!client.marksWatchedOnPlaybackStopped) {
             await client.markWatched(item);
             persisted = true;
@@ -767,252 +697,9 @@ class OfflineWatchSyncService extends ChangeNotifier with DisposableChangeNotifi
     );
   }
 
-  /// Push a watch-state change Plezy observed on the server to the trackers.
-  ///
-  /// Only for genuine transitions detected during a download sync: the item was
-  /// watched (or un-watched) somewhere else, so no playback, manual mark or
-  /// offline replay has reported it. Best-effort by construction — the
-  /// coordinator swallows per-tracker errors and queues what it can retry.
-  Future<void> _mirrorWatchStateToTrackers(MediaItem item, MediaServerClient client, {required bool isWatched}) async {
-    await (isWatched
-        ? TrackerCoordinator.instance.markWatched(item, client)
-        : TrackerCoordinator.instance.markUnwatched(item, client));
-  }
-
-  /// Sync watch states for all episodes in a single season.
-  ///
-  /// Returns the number of episodes synced, or -1 on failure. Stops once
-  /// [isStale] reports that the pull's profile is no longer active.
-  Future<int> _syncSeasonEpisodes(
-    MediaServerClient client,
-    ServerId serverId,
-    String seasonRatingKey,
-    Set<String> downloadedEpisodeKeys, {
-    required bool Function() isStale,
-  }) async {
-    try {
-      final seasonEpisodes = await client.fetchChildren(seasonRatingKey);
-      int synced = 0;
-
-      for (final episode in seasonEpisodes) {
-        if (isStale()) return synced;
-        if (!downloadedEpisodeKeys.contains(episode.id)) continue;
-
-        final cacheServerId = client.cacheServerId;
-        final prior = await client.cache.getMetadata(ServerId(cacheServerId), episode.id);
-        final isWatched = (episode.viewCount ?? 0) > 0;
-
-        if (prior != null) {
-          // Existing cached row — patch in the watch-state and rollup
-          // fields without disturbing Media/Chapter blobs.
-          final wasWatched = (prior.viewCount ?? 0) > 0;
-          await client.cache.applyWatchState(
-            serverId: ServerId(cacheServerId),
-            itemId: episode.id,
-            isWatched: isWatched,
-            viewOffsetMs: episode.viewOffsetMs,
-            lastViewedAt: episode.lastViewedAt,
-            viewedLeafCount: episode.viewedLeafCount,
-          );
-          if (wasWatched != isWatched) {
-            WatchStateNotifier().notifyWatched(
-              item: episode,
-              isNowWatched: isWatched,
-              cacheServerId: client.cacheServerId,
-              serverAcknowledged: true,
-            );
-            // The change came from the server (watched on another client), so no
-            // playback or manual path has told the trackers about it.
-            await _mirrorWatchStateToTrackers(episode, client, isWatched: isWatched);
-          }
-        } else {
-          // No cached row yet — populate the canonical row via fetchItem
-          // (cache-fallback mixin writes the response to cache for free)
-          // and then stamp the watch snapshot. Transition is unknowable
-          // without a prior row, so we skip the notify to match the
-          // previous synthesize-fresh-row behaviour.
-          try {
-            await client.fetchItem(episode.id);
-            await client.cache.applyWatchState(
-              serverId: ServerId(cacheServerId),
-              itemId: episode.id,
-              isWatched: isWatched,
-              viewOffsetMs: episode.viewOffsetMs,
-              lastViewedAt: episode.lastViewedAt,
-              viewedLeafCount: episode.viewedLeafCount,
-            );
-          } catch (e) {
-            appLogger.d('Cache populate failed for ${episode.id}', error: e);
-          }
-        }
-        synced++;
-      }
-
-      return synced;
-    } catch (e) {
-      appLogger.d('Failed to sync watch states for season $seasonRatingKey: $e');
-      return -1;
-    }
-  }
-
-  /// Fetch latest watch states from server and update local cache.
-  ///
-  /// Called when coming online or on app startup to pull any watch state
-  /// changes made on other devices.
-  ///
-  /// Optimized to fetch episodes by season (one API call per season)
-  /// instead of one API call per episode.
-  Future<void> syncWatchStatesFromServer() async {
-    try {
-      final profileId = _activeProfileId;
-      if (profileId == null || profileId.isEmpty) {
-        appLogger.d('Skipping watch-state pull — no active profile');
-        return;
-      }
-
-      // A profile switch rebinds the same server ids to the new user's clients.
-      // Pulling on would read that user's watch state into this profile's
-      // downloads, announce it, and mirror it to trackers, so the pull stops at
-      // the next step once the profile it started for is gone.
-      final profileGeneration = _profileGeneration;
-      var stopped = false;
-      bool isStale() {
-        if (!stopped && (isDisposed || _backgroundSyncStopped || profileGeneration != _profileGeneration)) {
-          stopped = true;
-          appLogger.i(
-            profileGeneration != _profileGeneration
-                ? 'Active profile changed mid-pull — stopping watch-state pull'
-                : 'Watch-state pull stopped',
-          );
-        }
-        return stopped;
-      }
-
-      await _database.adoptLegacyDownloadsForProfile(profileId);
-      final ownedKeys = await _database.getDownloadOwnerKeysForProfile(profileId);
-      if (ownedKeys.isEmpty) {
-        appLogger.d('No active-profile downloads to sync watch states for');
-        return;
-      }
-
-      // Pull watch state only for downloads visible to the active profile. The
-      // physical rows are shared across profiles, but server watch state is not.
-      final downloadedItems = (await _database.getAllDownloadedMetadata())
-          .where((item) => ownedKeys.contains(item.globalKey))
-          .toList();
-
-      if (downloadedItems.isEmpty) {
-        appLogger.d('No downloaded items to sync watch states for');
-        return;
-      }
-
-      appLogger.i('Syncing watch states from server for ${downloadedItems.length} items');
-
-      // Separate episodes (with season parent) from other items (movies,
-      // etc.), using the active scoped client for user-owned Jellyfin watch
-      // state. Downloads are shared, but server watch state is per user.
-      // Structure: (serverId, clientScopeId) -> seasonRatingKey -> Set<episodeRatingKey>
-      final episodesByScopeAndSeason = <({ServerId serverId, String? clientScopeId}), Map<String, Set<String>>>{};
-      // Structure: (serverId, clientScopeId) -> List<ratingKey>
-      final nonEpisodeItems = <({ServerId serverId, String? clientScopeId}), List<String>>{};
-
-      for (final item in downloadedItems) {
-        final scope = (
-          serverId: ServerId(item.serverId),
-          clientScopeId: _activeClientScopeIdForServer(ServerId(item.serverId)),
-        );
-        if (item.type == 'episode' && item.parentRatingKey != null) {
-          // Group episodes by server and season for batch fetching
-          episodesByScopeAndSeason
-              .putIfAbsent(scope, () => {})
-              .putIfAbsent(item.parentRatingKey!, () => {})
-              .add(item.ratingKey);
-        } else {
-          // Movies, or episodes without parent (fallback to individual fetch)
-          nonEpisodeItems.putIfAbsent(scope, () => []).add(item.ratingKey);
-        }
-      }
-
-      int syncedCount = 0;
-      int seasonCount = 0;
-
-      // Fetch episodes by season (batch) - one API call per season
-      for (final scopeEntry in episodesByScopeAndSeason.entries) {
-        if (isStale()) return;
-        final scope = scopeEntry.key;
-        final seasonMap = scopeEntry.value;
-
-        await _withOnlineClientForDownloadScope(scope.serverId, scope.clientScopeId, (client) async {
-          for (final seasonEntry in seasonMap.entries) {
-            if (isStale()) return;
-            final result = await _syncSeasonEpisodes(
-              client,
-              scope.serverId,
-              seasonEntry.key,
-              seasonEntry.value,
-              isStale: isStale,
-            );
-            if (result >= 0) {
-              syncedCount += result;
-              seasonCount++;
-            }
-          }
-        });
-      }
-
-      // Fetch non-episode items individually (movies, etc.)
-      for (final entry in nonEpisodeItems.entries) {
-        if (isStale()) return;
-        final scope = entry.key;
-        final ratingKeys = entry.value;
-
-        await _withOnlineClientForDownloadScope(scope.serverId, scope.clientScopeId, (client) async {
-          for (final ratingKey in ratingKeys) {
-            if (isStale()) return;
-            try {
-              // Snapshot prior viewCount through the neutral cache so we
-              // can detect a watched-status change from another device.
-              final prior = await client.cache.getMetadata(ServerId(client.cacheServerId), ratingKey);
-              final wasWatched = (prior?.viewCount ?? 0) > 0;
-
-              // fetchItem already caches the full API response (with
-              // chapters/markers) via the client's internal cache layer.
-              final metadata = await client.fetchItem(ratingKey);
-              if (isStale()) return;
-              if (metadata != null) {
-                syncedCount++;
-                final isWatched = (metadata.viewCount ?? 0) > 0;
-                if (wasWatched != isWatched) {
-                  WatchStateNotifier().notifyWatched(
-                    item: metadata,
-                    isNowWatched: isWatched,
-                    cacheServerId: client.cacheServerId,
-                    serverAcknowledged: true,
-                  );
-                  await _mirrorWatchStateToTrackers(metadata, client, isWatched: isWatched);
-                }
-              }
-            } catch (e) {
-              appLogger.d('Failed to sync watch state for $ratingKey: $e');
-            }
-          }
-        });
-      }
-
-      if (isStale()) return;
-      final movieCount = nonEpisodeItems.values.fold(0, (a, b) => a + b.length);
-      appLogger.i('Synced watch states: $seasonCount seasons, $movieCount other items ($syncedCount total)');
-
-      // Notify download provider to refresh metadata from updated cache
-      if (syncedCount > 0) {
-        onWatchStatesRefreshed?.call();
-      }
-
-      safeNotifyListeners();
-    } catch (e) {
-      appLogger.w('Error syncing watch states from server: $e');
-    }
-  }
+  /// Offline media downloads are pruned in the lean Plex-only build, so
+  /// server-to-download watch-state pulls are a clean no-op.
+  Future<void> syncWatchStatesFromServer() async {}
 
   /// Clear all pending watch actions (e.g., when logging out).
   Future<void> clearAll() async {

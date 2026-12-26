@@ -8,14 +8,12 @@ import 'package:plezy/focus/dpad_navigator.dart';
 import 'package:plezy/focus/focusable_text_field.dart';
 import 'package:plezy/focus/input_mode_tracker.dart';
 import 'package:plezy/focus/key_event_utils.dart';
-import 'package:plezy/services/gamepad_service.dart';
 import 'package:plezy/utils/platform_detector.dart';
 
 void main() {
   tearDown(() {
     TvDetectionService.debugSetAppleTVOverride(null);
     TvDetectionService.setForceTVSync(false);
-    GamepadService.debugNativeTextInputFocusHandler = null;
     // TV back tests arm the suppressor on KeyDown; a test ending mid-press
     // would leak the armed state into the next test (flutter_test clears the
     // hardware observer that would otherwise end it with the press).
@@ -1489,7 +1487,6 @@ void main() {
     TvDetectionService.setForceTVSync(true);
     const channel = MethodChannel('com.plezy/text_input');
     final sentStates = <bool>[];
-    GamepadService.debugNativeTextInputFocusHandler = (_) async {};
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'setNativeTextInputFocused') sentStates.add(call.arguments as bool);
       return null;
@@ -1550,10 +1547,6 @@ void main() {
     TvDetectionService.setForceTVSync(true);
     const channel = MethodChannel('com.plezy/text_input');
     final calls = <MethodCall>[];
-    final gamepadFocusStates = <bool>[];
-    GamepadService.debugNativeTextInputFocusHandler = (focused) async {
-      gamepadFocusStates.add(focused);
-    };
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
       return null;
@@ -1592,7 +1585,6 @@ void main() {
 
     expect(calls.last.method, 'setNativeTextInputFocused');
     expect(calls.last.arguments, isTrue);
-    expect(gamepadFocusStates, [true]);
 
     otherFocusNode.requestFocus();
     await tester.pump();
@@ -1600,7 +1592,6 @@ void main() {
 
     expect(calls.last.method, 'setNativeTextInputFocused');
     expect(calls.last.arguments, isFalse);
-    expect(gamepadFocusStates, [true, false]);
   });
 
   testWidgets('Android TV physical keyboard text keys edit the TV field', (tester) async {

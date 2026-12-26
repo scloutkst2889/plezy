@@ -10,11 +10,9 @@ import '../focus/key_event_utils.dart';
 import '../media/ids.dart';
 import '../media/media_server_client.dart';
 import '../profiles/active_profile_provider.dart';
-import '../profiles/plex_home_service.dart';
 import '../profiles/profile_connection_registry.dart';
 import '../profiles/profile_selection_policy.dart';
 import '../providers/catalog_sources_provider.dart';
-import '../providers/companion_remote_provider.dart';
 import '../providers/discover_provider.dart';
 import '../providers/explore_provider.dart';
 import '../providers/hidden_libraries_provider.dart';
@@ -28,7 +26,6 @@ import '../database/app_database.dart';
 import '../screens/main_screen.dart';
 import '../screens/video_player_screen.dart';
 import '../services/api_cache.dart';
-import '../services/agent_control_service.dart';
 import '../services/catalog/catalog_library_matcher.dart';
 import '../services/music/music_playback_service.dart';
 import '../services/music/music_playback_service_impl.dart';
@@ -41,7 +38,6 @@ import '../utils/app_logger.dart';
 import '../watch_together/providers/watch_together_provider.dart';
 import '../watch_together/watch_together.dart' show WatchNoticeListener;
 import '../widgets/music/mini_player.dart';
-import '../widgets/agent_control_scope.dart';
 import 'profile_navigation_scope.dart';
 import 'settings_shortcut.dart';
 
@@ -313,21 +309,6 @@ class _ProfileSessionScreenState extends State<ProfileSessionScreen> {
                   );
                 },
               ),
-              ChangeNotifierProvider(
-                create: (context) {
-                  final provider = CompanionRemoteProvider();
-                  // Keep a running host's crypto identity live: a home user
-                  // removed or a borrowed connection revoked mid-session must
-                  // stop controlling the broadcast.
-                  provider.bindProfileServices(
-                    connections: context.read<ConnectionRegistry>(),
-                    activeProfile: context.read<ActiveProfileProvider>(),
-                    profileConnections: context.read<ProfileConnectionRegistry>(),
-                    plexHome: context.read<PlexHomeService>(),
-                  );
-                  return provider;
-                },
-              ),
             ],
             child: WatchNoticeListener(
               child: CoveredRouteFocusBoundary(
@@ -388,23 +369,13 @@ class _ProfileSessionNavigatorState extends State<_ProfileSessionNavigator> {
     super.dispose();
   }
 
-  Widget _withAgentControls(Widget child) {
-    if (!agentControlEnabled) return child;
-    return AgentControlScope(
-      profile: true,
-      commandContext: () => _navigatorKey.currentState?.overlay?.context,
-      child: child,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return ProfileNavigationScope(
       navigatorKey: _navigatorKey,
       routeObserver: _routeObserver,
       mainScaffoldMessengerKey: _mainScaffoldMessengerKey,
-      child: _withAgentControls(
-        PopScope(
+      child: PopScope(
           canPop: false,
           onPopInvokedWithResult: (didPop, _) {
             if (didPop) return;
@@ -440,7 +411,6 @@ class _ProfileSessionNavigatorState extends State<_ProfileSessionNavigator> {
             ),
           ),
         ),
-      ),
     );
   }
 

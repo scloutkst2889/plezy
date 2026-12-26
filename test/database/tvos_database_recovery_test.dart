@@ -8,10 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/connection/connection.dart';
 import 'package:plezy/connection/connection_registry.dart';
 import 'package:plezy/database/app_database.dart';
-import 'package:plezy/database/download_operations.dart';
 import 'package:plezy/database/tvos_database_recovery_store.dart';
 import 'package:plezy/media/ids.dart';
-import 'package:plezy/models/download_models.dart';
 import 'package:plezy/profiles/profile.dart';
 import 'package:plezy/profiles/profile_connection.dart';
 import 'package:plezy/profiles/profile_connection_registry.dart';
@@ -24,15 +22,11 @@ import 'package:shared_preferences_platform_interface/types.dart';
 
 import '../test_helpers/prefs.dart';
 
-JellyfinConnection _connection(String id) => JellyfinConnection(
+PlexAccountConnection _connection(String id) => PlexAccountConnection(
   id: id,
-  baseUrl: 'https://media.invalid/$id',
-  serverName: 'Server $id',
-  serverMachineId: id,
-  userId: 'user-$id',
-  userName: 'User $id',
-  accessToken: 'protected-connection-canary-$id',
-  deviceId: 'device-$id',
+  accountToken: 'protected-connection-canary-$id',
+  clientIdentifier: 'device-$id',
+  accountLabel: 'Server $id',
   createdAt: DateTime.fromMillisecondsSinceEpoch(1000),
 );
 
@@ -231,29 +225,6 @@ void main() {
     await _seedCriticalRows(first.database);
 
     await first.database.into(first.database.apiCache).insert(ApiCacheCompanion.insert(cacheKey: 'cache', data: '{}'));
-    await first.database
-        .into(first.database.downloadedMedia)
-        .insert(
-          DownloadedMediaCompanion.insert(
-            serverId: 'server-1',
-            ratingKey: 'download',
-            globalKey: 'server-1:download',
-            type: 'movie',
-            status: DownloadStatus.completed.index,
-          ),
-        );
-    await first.database.addDownloadOwner(profileId: 'local-1', globalKey: 'server-1:download');
-    await first.database
-        .into(first.database.downloadQueue)
-        .insert(DownloadQueueCompanion.insert(mediaGlobalKey: 'server-1:download', addedAt: 5000));
-    await first.database.insertSyncRule(
-      profileId: 'local-1',
-      serverId: ServerId('server-1'),
-      ratingKey: 'rule',
-      globalKey: 'server-1:rule',
-      targetType: 'movie',
-      episodeCount: 1,
-    );
 
     final expected = await _criticalRows(first.database);
     await closeAndDelete();
@@ -262,10 +233,6 @@ void main() {
     expect(restored.recoveryOutcome, TvosDatabaseRecoveryOutcome.restored);
     expect(await _criticalRows(restored.database), expected);
     expect(await restored.database.select(restored.database.apiCache).get(), isEmpty);
-    expect(await restored.database.select(restored.database.downloadedMedia).get(), isEmpty);
-    expect(await restored.database.select(restored.database.downloadOwners).get(), isEmpty);
-    expect(await restored.database.select(restored.database.downloadQueue).get(), isEmpty);
-    expect(await restored.database.select(restored.database.syncRules).get(), isEmpty);
   });
 
   test('legacy plaintext committed image is restored and replaced with protected credentials', () async {
@@ -273,18 +240,18 @@ void main() {
     const connectionToken = 'legacy-plaintext-connection-token';
     const profileToken = 'legacy-plaintext-profile-token';
     final legacyConfig = jsonEncode({
-      'baseUrl': 'https://legacy.invalid',
-      'accessToken': connectionToken,
-      'userId': 'legacy-user',
+      'accountToken': connectionToken,
+      'clientIdentifier': 'legacy-client',
+      'accountLabel': 'Legacy Plex',
     });
     final identityPayload = jsonEncode({
       'version': TvosDatabaseRecoveryStore.recoveryFormatVersion,
       'rows': {
         'connections': [
           {
-            'id': 'legacy-jellyfin',
-            'kind': 'jellyfin',
-            'displayName': 'Legacy Jellyfin',
+            'id': 'legacy-plex',
+            'kind': 'plex',
+            'displayName': 'Legacy Plex',
             'configJson': legacyConfig,
             'isDefault': true,
             'createdAt': 1000,
@@ -306,7 +273,7 @@ void main() {
         'profileConnections': [
           {
             'profileId': 'legacy-profile',
-            'connectionId': 'legacy-jellyfin',
+            'connectionId': 'legacy-plex',
             'userToken': profileToken,
             'userIdentifier': 'legacy-user',
             'isDefault': true,
@@ -335,7 +302,7 @@ void main() {
 
     final connectionRow = await restored.database.select(restored.database.connections).getSingle();
     final restoredConfig = jsonDecode(connectionRow.configJson) as Map<String, dynamic>;
-    final protectedConnectionToken = restoredConfig['accessToken'] as String;
+    final protectedConnectionToken = restoredConfig['accountToken'] as String;
     expect(CredentialVault.isProtected(protectedConnectionToken), isTrue);
     expect(await CredentialVault.reveal(protectedConnectionToken), connectionToken);
     final joinRow = await restored.database.select(restored.database.profileConnections).getSingle();
@@ -348,7 +315,7 @@ void main() {
     final replacementRows = (jsonDecode(replacementIdentity) as Map<String, dynamic>)['rows'] as Map<String, dynamic>;
     final replacementConnection = (replacementRows['connections'] as List).single as Map<String, dynamic>;
     final replacementConfig = jsonDecode(replacementConnection['configJson'] as String) as Map<String, dynamic>;
-    expect(await CredentialVault.reveal(replacementConfig['accessToken'] as String), connectionToken);
+    expect(await CredentialVault.reveal(replacementConfig['accountToken'] as String), connectionToken);
     final replacementJoin = (replacementRows['profileConnections'] as List).single as Map<String, dynamic>;
     expect(await CredentialVault.reveal(replacementJoin['userToken'] as String), profileToken);
 
@@ -971,15 +938,11 @@ void main() {
     final store = TvosDatabaseRecoveryStore(prefs, isTvos: true, preferenceImageByteCeiling: 1200);
     final first = await open(store: store);
     final canary = List.filled(3000, 'PROTECTED-SIZE-CANARY').join();
-    final huge = JellyfinConnection(
+    final huge = PlexAccountConnection(
       id: 'huge',
-      baseUrl: 'https://media.invalid',
-      serverName: canary,
-      serverMachineId: 'huge',
-      userId: 'user',
-      userName: 'user',
-      accessToken: canary,
-      deviceId: 'device',
+      accountToken: canary,
+      clientIdentifier: 'device',
+      accountLabel: canary,
       createdAt: DateTime.fromMillisecondsSinceEpoch(1),
     );
 

@@ -7,9 +7,9 @@ import '../media/ids.dart';
 import '../media/media_item.dart';
 import '../media/media_server_client.dart';
 import '../providers/offline_mode_provider.dart';
-import '../providers/offline_watch_provider.dart';
 import '../utils/provider_extensions.dart';
 import '../utils/watch_state_notifier.dart';
+import 'offline_watch_sync_service.dart';
 import 'trackers/tracker_coordinator.dart';
 
 enum WatchMarkOutcome {
@@ -45,12 +45,21 @@ class WatchActions {
     final serverId = item.serverId;
 
     if (isOffline && serverId != null) {
-      final offlineWatch = context.read<OfflineWatchProvider>();
-      if (watched) {
-        await offlineWatch.markAsWatched(serverId: ServerId(serverId), itemId: item.id);
-      } else {
-        await offlineWatch.markAsUnwatched(serverId: ServerId(serverId), itemId: item.id);
-      }
+      final offlineWatch = context.read<OfflineWatchSyncService>();
+      final queued = watched
+          ? await offlineWatch.queueMarkWatched(serverId: ServerId(serverId), itemId: item.id)
+          : await offlineWatch.queueMarkUnwatched(serverId: ServerId(serverId), itemId: item.id);
+      WatchStateNotifier().notifyWatched(
+        item: item,
+        isNowWatched: watched,
+        cacheServerId: queued.clientScopeId ?? serverId,
+        serverAcknowledged: false,
+        patchId: WatchPatchId.offlineAction(
+          profileId: queued.profileId,
+          rowId: queued.rowId,
+          revision: queued.revision,
+        ),
+      );
       return WatchMarkOutcome.queuedOffline;
     }
 

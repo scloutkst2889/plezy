@@ -46,23 +46,21 @@ extension _MediaDetailPlaybackTracksStatus on _MediaDetailScreenState {
   /// Rendering never starts PlaybackInfo or a transcode. Offline only reads
   /// the completed download's identity, never a server or track probe.
   void _scheduleTargetProbe(BuildContext context, MediaItem target) {
-    if (!_canUseDetail) return;
+    if (!_canUseDetail || widget.isOffline) return;
     final key = target.globalKey;
     if (_playbackSources.containsKey(key) || _playbackProbeRequests.containsKey(key)) return;
-    final client = widget.isOffline ? null : _getMediaClientForMetadata(context);
-    if (!widget.isOffline && client == null) return;
-    final downloads = widget.isOffline ? context.read<DownloadProvider>() : null;
+    final client = _getMediaClientForMetadata(context);
+    if (client == null) return;
     _playbackProbeTimer?.cancel();
     final generation = _playbackProbeGeneration;
     _playbackProbeTimer = Timer(const Duration(milliseconds: 350), () {
       if (!mounted || generation != _playbackProbeGeneration || _playbackProbeRequests.containsKey(key)) return;
-      unawaited(_probeTarget(client, downloads, target, generation));
+      unawaited(_probeTarget(client, target, generation));
     });
   }
 
   Future<void> _probeTarget(
-    MediaServerClient? client,
-    DownloadProvider? downloads,
+    MediaServerClient client,
     MediaItem target,
     int generation,
   ) async {
@@ -71,41 +69,24 @@ extension _MediaDetailPlaybackTracksStatus on _MediaDetailScreenState {
     _playbackProbeRequests[key] = request;
     bool current() => _canUseDetail && generation == _playbackProbeGeneration && _playbackProbeRequests[key] == request;
     try {
-      MediaItem item;
-      MediaSourceInfo? source;
-      int? mediaIndex;
-      if (downloads != null) {
-        final downloaded = await downloads.getCompletedDownload(key);
-        if (!current()) return;
-        item = target;
-        if (downloaded != null) {
-          final versions = item.mediaVersions;
-          final byId = downloaded.mediaSourceId == null
-              ? -1
-              : versions?.indexWhere((version) => version.id == downloaded.mediaSourceId) ?? -1;
-          mediaIndex = byId >= 0 ? byId : downloaded.mediaIndex;
-          if (versions == null || mediaIndex < 0 || mediaIndex >= versions.length) mediaIndex = null;
-        }
-      } else {
-        final fetched = _probedPlaybackItems[key] ?? await client!.fetchItem(target.id);
-        if (!current() || fetched == null) return;
-        item = fetched.copyWith(
-          serverId: target.serverId ?? fetched.serverId,
-          serverName: target.serverName ?? fetched.serverName,
-        );
-        _probedPlaybackItems[key] = item;
-        _recordProbedRatings(key, item.ratings);
-        final selection = await resolveSavedMediaVersionFor(item);
-        if (!current()) return;
-        source = await client!.fetchCachedMediaSourceInfo(
-          item.id,
-          mediaIndex: selection?.index ?? 0,
-          mediaSourceId: selection?.sourceId,
-          preferredVersionSignature: selection?.signature,
-        );
-        if (!current() || source == null) return;
-        mediaIndex = source.mediaIndex ?? selection?.index ?? 0;
-      }
+      final fetched = _probedPlaybackItems[key] ?? await client.fetchItem(target.id);
+      if (!current() || fetched == null) return;
+      final item = fetched.copyWith(
+        serverId: target.serverId ?? fetched.serverId,
+        serverName: target.serverName ?? fetched.serverName,
+      );
+      _probedPlaybackItems[key] = item;
+      _recordProbedRatings(key, item.ratings);
+      final selection = await resolveSavedMediaVersionFor(item);
+      if (!current()) return;
+      final source = await client.fetchCachedMediaSourceInfo(
+        item.id,
+        mediaIndex: selection?.index ?? 0,
+        mediaSourceId: selection?.sourceId,
+        preferredVersionSignature: selection?.signature,
+      );
+      if (!current() || source == null) return;
+      final mediaIndex = source.mediaIndex ?? selection?.index ?? 0;
       if (!current()) return;
       _playbackSources[key] = (item: item, source: source, mediaIndex: mediaIndex);
       // Only the status repaints: do not rebuild the rail or replace its

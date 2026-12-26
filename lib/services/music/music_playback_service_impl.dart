@@ -12,17 +12,11 @@ import '../../media/ids.dart';
 import '../../media/lyrics.dart';
 import '../../media/media_item.dart';
 import '../../media/media_server_client.dart';
-import '../../models/companion_remote/remote_command.dart';
 import '../../mpv/models.dart';
 import '../../mpv/player/player.dart';
 import '../../mpv/player/player_native.dart';
 import '../../utils/app_logger.dart';
-import '../../utils/notification_permission.dart';
 import '../../utils/platform_detector.dart';
-import '../car_ux_restrictions_service.dart';
-import '../companion_remote/companion_remote_receiver.dart';
-import '../discord_rpc_service.dart';
-import '../driver_distraction.dart';
 import '../media_control_router.dart';
 import '../media_controls_manager.dart';
 import '../multi_server_manager.dart';
@@ -109,14 +103,9 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     // A session store additionally needs the lifecycle everywhere: the
     // backgrounding states are the position-flush accelerator, since mobile
     // offers no termination hook (#2148).
-    if (PlatformDetector.isAppleTV() || PlatformDetector.isAutomotive() || _sessionStore != null) {
+    if (PlatformDetector.isAppleTV() || _sessionStore != null) {
       _observesLifecycle = true;
       WidgetsBinding.instance.addObserver(this);
-    }
-    if (PlatformDetector.isAutomotive()) {
-      CarUxRestrictionsService.instance.ensureStarted();
-      CarUxRestrictionsService.instance.listenable.addListener(_onCarRestrictionsChanged);
-      _observesCarRestrictions = true;
     }
     if (_sessionStore != null) unawaited(_maybeRestoreSession());
   }
@@ -168,10 +157,6 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
   /// [_mediaControlRouter].
   MusicHardwareTransportHandler? _hardwareTransport;
 
-  /// Companion-remote transport buttons (a paired phone), installed on
-  /// [CompanionRemoteReceiver] for the same lifecycle as [_hardwareTransport].
-  late final bool Function(RemoteCommandType type) _remoteTransport = _handleRemoteTransport;
-
   MusicPlaybackStatus _status = MusicPlaybackStatus.idle;
   MediaItem? _currentTrack;
   MusicSource? _currentSource;
@@ -222,12 +207,9 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     final state = _player?.state;
     final failed = _status == MusicPlaybackStatus.error || _launchObserver?.failure != null;
     final ready = _observedReady;
-    final blocked = !automotivePlaybackAllowedNow();
     return {
       'stage': failed
           ? 'failed'
-          : blocked
-          ? 'blocked'
           : state?.completed == true
           ? 'completed'
           : ready && state?.buffering == true
@@ -242,7 +224,6 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
       'buffering': state?.buffering ?? false,
       'positionMs': _player?.currentPosition.inMilliseconds ?? 0,
       'durationMs': state?.duration.inMilliseconds ?? 0,
-      if (blocked) 'blocker': 'automotiveRestricted',
       if (failed) 'failure': const {'code': 'playbackFailed'},
     };
   }
@@ -264,29 +245,6 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
   bool _resumeAfterInterruption = false;
   bool _disposed = false;
   bool _observesLifecycle = false;
-  bool _observesCarRestrictions = false;
-
-  /// Set when the vehicle's restrictions stopped playback, so the track can be
-  /// resumed the moment the car is parked again instead of leaving the driver
-  /// to hunt for the play button.
-  bool _pausedByCarRestriction = false;
-
-  /// Whether a restriction-owned pause is still in flight, so a lift arriving
-  /// mid-pause does not read `isPlaying` and conclude nothing needs resuming.
-  bool _carPauseInFlight = false;
-
-  /// Whether a restriction-owned resume is still in flight, so a restriction
-  /// arriving mid-resume does not read `isPlaying` and conclude nothing is ours.
-  bool _carResumeInFlight = false;
-
-  /// Last value handed to `setBackgroundMode`, so a vehicle answer that changes
-  /// nothing does not re-enter the native foreground-service policy.
-  bool? _carBackgroundModeApplied;
-
-  /// Whether this vehicle reports its own driver-distraction state. Only then
-  /// can audio outlive the activity: the restriction signal, not the app being
-  /// on screen, is what stops playback for driving.
-  bool get _carBackgroundAudioAvailable => CarUxRestrictionsService.instance.state != CarUxRestrictionState.unknown;
 
   Timer? _sleepTimer;
   Duration? _sleepTimerDuration;
@@ -425,23 +383,6 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     if (launchObserver != null && !launchObserver.isCurrent) return;
     beginPlayIntent();
     _queueSessionRevision++;
-    // A new queue is a new decision: the vehicle's claim on whatever it stopped
-    // before must not make parking auto-start this one.
-    _pausedByCarRestriction = false;
-    // Android 13+: the background playback notification needs
-    // POST_NOTIFICATIONS. Fire-and-forget — playback and the foreground
-    // service run regardless; a denial only hides the notification.
-    //
-    // A car asks later, from `_openCurrent`, once the vehicle has answered:
-    // asking here would decide against the notification before the verdict
-    // exists. Where the vehicle cannot report restrictions the answer is "never
-    // ask" anyway — `setBackgroundMode(false)` holds, so the foreground service
-    // and its notification never start and there is nothing to authorize, while
-    // the prompt would take focus and the lifecycle fallback would then read the
-    // app as restricted and drop the user's play intent.
-    if (!PlatformDetector.isAutomotive()) {
-      unawaited(NotificationPermission.ensure());
-    }
     final generation = ++_generation;
     _launchObserver?.detach();
     _launchObserver = launchObserver;
@@ -494,33 +435,10 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
 
       await _coordinator.claimMusic();
       if (!launchCurrent()) return;
-      // Settle the vehicle's answer before the opt-in below reads it: a cold
-      // start would otherwise configure the session as if the car were mute and
-      // leave background audio off until the next track.
-      if (PlatformDetector.isAutomotive()) {
-        await CarUxRestrictionsService.instance.ensureResolved();
-        if (!launchCurrent()) return;
-      }
       final player = await _ensurePlayer();
       if (!launchCurrent() || _player != player) return;
       _ensureMediaControls();
-      // Re-asserted per open (cheap, idempotent): the native side drops the
-      // background-mode opt-in when the user swipes the task away, so a
-      // session that survives task removal heals itself here.
-      //
-      // A car gets the foreground service too, but only once the vehicle can
-      // report its UX restrictions: that is what stops audio for driving, so
-      // playback no longer has to be tied to the app being on screen. Without
-      // that signal the opt-in stays off (and any stale one is healed), because
-      // the lifecycle fallback would silence a backgrounded track anyway.
-      final backgroundMode = !PlatformDetector.isAutomotive() || _carBackgroundAudioAvailable;
-      _carBackgroundModeApplied = backgroundMode;
-      unawaited(_mediaControls?.setBackgroundMode(backgroundMode));
-      // The prompt `_startQueue` skipped on a car belongs here, where the verdict
-      // exists: background audio needs the MediaStyle notification it authorizes.
-      if (PlatformDetector.isAutomotive() && backgroundMode) {
-        unawaited(NotificationPermission.ensure());
-      }
+      unawaited(_mediaControls?.setBackgroundMode(true));
 
       // Clear any native arm left over from the previous item before the open
       // replaces it, so a stray transition can't fire mid-switch.
@@ -553,7 +471,7 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
       }
       if (!launchCurrent() || _player != player) return;
 
-      final shouldPlay = play && automotivePlaybackAllowedNow();
+      final shouldPlay = play;
       // A restored session's first open resumes at the persisted playhead;
       // any other open consumes (discards) a stale resume point.
       final restored = _consumePendingResume(track);
@@ -572,13 +490,8 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
       }
       if (!launchCurrent() || _player != player) return;
 
-      final playbackStarted = shouldPlay && automotivePlaybackAllowedNow();
-      if (shouldPlay && !playbackStarted) {
-        await player.pause();
-        if (generation != _generation || _player != player) return;
-      }
       committedPlayer = player;
-      _setStatus(playbackStarted ? MusicPlaybackStatus.playing : MusicPlaybackStatus.paused);
+      _setStatus(shouldPlay ? MusicPlaybackStatus.playing : MusicPlaybackStatus.paused);
       _bindTrackServices(track, source);
     } finally {
       // A stale open must never release a newer open's ownership. Only a
@@ -669,7 +582,7 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
   }
 
   void _requestArmNext() {
-    if (_disposed || !automotivePlaybackAllowedNow()) return;
+    if (_disposed) return;
     _armRequestGeneration++;
     _armRequestPending = true;
     _ensureArmDrain();
@@ -715,7 +628,6 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
   }
 
   Future<bool> _trySetNext(Player player, Media? media) async {
-    if (media != null && !automotivePlaybackAllowedNow()) return false;
     try {
       await player.setNext(media);
       return true;
@@ -840,32 +752,18 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     if (player != null) {
       _mediaControls?.updatePlaybackState(isPlaying: player.state.isActive, position: position, speed: 1.0);
     }
-    DiscordRPCService.instance.updatePosition(position);
     if (_status == MusicPlaybackStatus.playing) _maybePersistPositionTick(position);
   }
 
   void _onPlayingChanged(bool isPlaying) {
-    final playbackAllowed = automotivePlaybackAllowedNow();
-    final shouldBePlaying = isPlaying && playbackAllowed;
-    if (isPlaying && !playbackAllowed) {
-      unawaited(_player?.pause());
-    }
-    // The vehicle's claim is discharged here when a restriction-owned resume only
-    // reports the transition now: leaving it set would let a later lifted verdict
-    // restart a track that has since finished and parked at its end.
-    if (shouldBePlaying && !_carPauseInFlight) _pausedByCarRestriction = false;
     if (_status == MusicPlaybackStatus.playing || _status == MusicPlaybackStatus.paused) {
-      _setStatus(shouldBePlaying ? MusicPlaybackStatus.playing : MusicPlaybackStatus.paused);
-      unawaited(_tracker?.sendProgress(shouldBePlaying ? 'playing' : 'paused'));
-      // Gated like the tracker: while an open is loading, the player's
-      // playing flips belong to a track whose presence is not bound yet.
-      final rpc = DiscordRPCService.instance;
-      unawaited(shouldBePlaying ? rpc.resumePlayback() : rpc.pausePlayback());
+      _setStatus(isPlaying ? MusicPlaybackStatus.playing : MusicPlaybackStatus.paused);
+      unawaited(_tracker?.sendProgress(isPlaying ? 'playing' : 'paused'));
     }
     final player = _player;
     if (player != null) {
       _mediaControls?.updatePlaybackState(
-        isPlaying: shouldBePlaying && player.state.isActive,
+        isPlaying: isPlaying && player.state.isActive,
         position: player.currentPosition,
         speed: 1.0,
         force: true,
@@ -934,12 +832,7 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     _consecutiveFailures = 0;
     appLogger.d('Music: transition received "${adopted.track.title}" → cursor ${_queue.cursor}');
     _persistSessionProgress(positionOverride: Duration.zero);
-    if (automotivePlaybackAllowedNow()) {
-      _setStatus(MusicPlaybackStatus.playing, forceNotify: true);
-    } else {
-      unawaited(_player?.pause());
-      _setStatus(MusicPlaybackStatus.paused, forceNotify: true);
-    }
+    _setStatus(MusicPlaybackStatus.playing, forceNotify: true);
     _bindTrackServices(_currentTrack!, adopted.source);
     _requestArmNext();
   }
@@ -1009,7 +902,6 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     if (player != null) {
       _mediaControls?.updatePlaybackState(isPlaying: false, position: player.currentPosition, speed: 1.0, force: true);
     }
-    unawaited(DiscordRPCService.instance.pausePlayback());
   }
 
   void _onPlayerError(PlayerError error) {
@@ -1094,15 +986,6 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
       );
       _syncControlsAvailability();
     }
-
-    if (metadataClient != null) {
-      final rpc = DiscordRPCService.instance;
-      unawaited(rpc.startPlayback(track, metadataClient));
-      // Callers set [_status] before binding; a restored session or a
-      // car-restricted open binds paused, and presence must not run a
-      // timer for a track that is not audible.
-      if (_status != MusicPlaybackStatus.playing) unawaited(rpc.pausePlayback());
-    }
   }
 
   /// Stop tracking and fire the final `stopped` report for the current
@@ -1136,25 +1019,6 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
       onSkipForward: () => unawaited(_seekRelative(_defaultSkipInterval)),
       onSkipBackward: () => unawaited(_seekRelative(-_defaultSkipInterval)),
     )..register();
-    CompanionRemoteReceiver.instance.musicTransport = _remoteTransport;
-  }
-
-  bool _handleRemoteTransport(RemoteCommandType type) {
-    if (_disposed || _currentTrack == null) return false;
-    final Future<void> Function()? action = switch (type) {
-      RemoteCommandType.play => play,
-      RemoteCommandType.pause => pause,
-      RemoteCommandType.playPause => togglePlayPause,
-      RemoteCommandType.nextTrack => next,
-      RemoteCommandType.previousTrack => previous,
-      RemoteCommandType.stop => stop,
-      RemoteCommandType.seekForward => () => _seekRelative(_defaultSkipInterval),
-      RemoteCommandType.seekBackward => () => _seekRelative(-_defaultSkipInterval),
-      _ => null,
-    };
-    if (action == null) return false;
-    unawaited(action());
-    return true;
   }
 
   void _syncControlsAvailability() {
@@ -1185,7 +1049,7 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
   /// unable to stop audio. Starting audio is gated inside [play] instead.
   late final _mediaControlRouter = MediaControlRouter(
     canControlPlayback: () => true,
-    canNavigateMediaItems: automotivePlaybackAllowedNow,
+    canNavigateMediaItems: () => true,
     onPlay: () => unawaited(play()),
     onPause: () => unawaited(pause()),
     onTogglePlayPause: () => unawaited(togglePlayPause()),
@@ -1246,10 +1110,6 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
 
   @override
   Future<void> play() async {
-    if (!automotivePlaybackAllowedNow()) {
-      appLogger.d('Music play denied while automotive playback is restricted');
-      return;
-    }
     if (_currentTrack == null) return;
     final player = _player;
     if (player == null) {
@@ -1272,34 +1132,13 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
       }
       _requestArmNext();
     }
-    if (!automotivePlaybackAllowedNow()) {
-      appLogger.d('Music play denied while automotive playback is restricted');
-      return;
-    }
     await player.play();
     if (!_isCurrentTransport(player, generation)) return;
-    if (!automotivePlaybackAllowedNow()) {
-      await player.pause();
-      if (_isCurrentTransport(player, generation)) {
-        _setStatus(MusicPlaybackStatus.paused);
-      }
-      return;
-    }
     _setStatus(MusicPlaybackStatus.playing);
-    // A restriction cleared the native arm on the way in; restore it so gapless
-    // playback survives a park-and-resume cycle.
-    if (PlatformDetector.isAutomotive()) _requestArmNext();
   }
 
   @override
-  Future<void> pause() => _pause(byCar: false);
-
-  /// [byCar] marks the pause the vehicle's restrictions own, which is the only
-  /// one resumed when they lift. Any other pause — the user, a media-session
-  /// command, the sleep timer — takes that ownership away, so parking must not
-  /// restart a track somebody deliberately stopped while driving.
-  Future<void> _pause({required bool byCar}) async {
-    if (!byCar) _pausedByCarRestriction = false;
+  Future<void> pause() async {
     final player = _player;
     if (player == null || _currentTrack == null) return;
     final generation = _generation;
@@ -1334,167 +1173,12 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
       // up to its full interval stale.
       _persistSessionProgress();
     }
-    if (PlatformDetector.isAutomotive()) {
-      _applyCarPlaybackRestrictions();
-      return;
-    }
     if (PlatformDetector.isAppleTV() &&
         (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) &&
         isPlaying) {
       appLogger.d('App backgrounded on Apple TV — pausing music playback');
       unawaited(pause());
     }
-  }
-
-  void _onCarRestrictionsChanged() {
-    if (_disposed) return;
-    // A late first answer must reconfigure the session that was opened while the
-    // vehicle was still silent, otherwise background audio stays off until the
-    // next track opens.
-    _reassertCarBackgroundMode();
-    _applyCarPlaybackRestrictions();
-  }
-
-  /// Applies the foreground-service opt-in (and the notification it needs) for
-  /// the live session whenever the vehicle's answer changes what we may do.
-  void _reassertCarBackgroundMode() {
-    if (!PlatformDetector.isAutomotive() || _mediaControls == null) return;
-    final enabled = _carBackgroundAudioAvailable;
-    if (enabled == _carBackgroundModeApplied) return;
-    _carBackgroundModeApplied = enabled;
-    unawaited(_mediaControls?.setBackgroundMode(enabled));
-    if (enabled) unawaited(NotificationPermission.ensure());
-  }
-
-  /// Stop audio while the vehicle requires distraction optimization (`DD-2`),
-  /// and pick the track back up once it does not.
-  ///
-  /// Resuming is deliberately limited to vehicles that report their own
-  /// restrictions, where lifting them means "the car is parked again". Under
-  /// the lifecycle fallback the same transition only means the app regained
-  /// focus — it could still be driving, and a dialog dismissal is not a request
-  /// to play — so those cars keep the previous, conservative behaviour.
-  void _applyCarPlaybackRestrictions() {
-    final vehicleReports = _carBackgroundAudioAvailable;
-    if (!automotivePlaybackAllowedNow()) {
-      _invalidateArmRequests();
-      _rememberStaleArm();
-      final player = _player;
-      if (player != null) {
-        unawaited(_trySetNext(player, null));
-      }
-      // `isPlaying` reports the session status, which reads `loading` while a
-      // replacement source resolves — and the previous track is still coming out of
-      // the native player for the whole of that window, however long the resolver
-      // takes. Ask the player as well, or driving would not silence it.
-      final soundingNow = isPlaying || (player?.state.playing ?? false);
-      // One pause per transition: a car delivers the restriction push and its
-      // lifecycle states separately, and a second pause launched while the first
-      // is pending would clear the in-flight flag out from under it.
-      if (soundingNow && !_carPauseInFlight) {
-        appLogger.d('Vehicle restricted playback — pausing music');
-        // The gate owns this pause even when the verdict came from lifecycle: a
-        // transient car-service restart lands here, and losing ownership would
-        // leave the track silent for good once the vehicle answers again.
-        _pausedByCarRestriction = true;
-        unawaited(_pauseForRestriction());
-      }
-      return;
-    }
-    // Restrictions lifted: re-arm the next track that was cleared on entry.
-    if (_currentTrack != null) _requestArmNext();
-    // Only playback this gate stopped is resumed; a track the user paused
-    // before driving stays paused, and nothing auto-starts on a fresh session.
-    if (_pausedByCarRestriction) {
-      // A restriction-owned pause still in flight keeps the latch: `isPlaying`
-      // reads stale until that pause lands, so clearing here would skip the
-      // resume and leave a parked car silent. The re-evaluation does it instead.
-      if (_carPauseInFlight) return;
-      // Only a definitive verdict consumes it. While the vehicle cannot answer,
-      // the app regaining focus is not a reason to forget that this gate stopped
-      // the track — the answer can still arrive and resume it.
-      if (!vehicleReports) return;
-      // A resume already in flight owns the outcome; it re-evaluates when it lands.
-      if (_carResumeInFlight) return;
-      if (_currentTrack != null && !isPlaying) {
-        appLogger.d('Vehicle restrictions lifted — resuming music');
-        unawaited(_resumeAfterRestriction());
-        return;
-      }
-      // Nothing left to resume, so the gate's claim on this track is discharged.
-      _pausedByCarRestriction = false;
-    }
-  }
-
-  /// Resumes what the vehicle stopped, keeping the latch until it actually plays.
-  ///
-  /// The car can restrict again while this is in flight, and that transition reads
-  /// the track as already paused, so it neither pauses nor reclaims the latch —
-  /// [play] then refuses on the closed gate. Discharging the latch up front would
-  /// strand the track paused on a parked car for good.
-  Future<void> _resumeAfterRestriction() async {
-    _carResumeInFlight = true;
-    var failed = false;
-    try {
-      await play();
-    } catch (e, stackTrace) {
-      failed = true;
-      appLogger.w('Failed to resume after vehicle restrictions lifted', error: e, stackTrace: stackTrace);
-    } finally {
-      _carResumeInFlight = false;
-    }
-    if (_disposed) return;
-    if (isPlaying) {
-      _pausedByCarRestriction = false;
-      return;
-    }
-    if (failed) {
-      // The platform refused outright. Re-evaluating would call straight back into
-      // here and spin as fast as play() can fail, so drop the claim and leave the
-      // track for the user; the vehicle is not what is broken here.
-      _pausedByCarRestriction = false;
-      return;
-    }
-    if (!automotivePlaybackAllowedNow()) {
-      // The vehicle restricted again mid-resume: keep the claim and let the current
-      // verdict decide what happens next.
-      _applyCarPlaybackRestrictions();
-      return;
-    }
-    // The play call landed but the platform has not reported the transition yet — it
-    // arrives as a state event. Keep the claim, which the next evaluation discharges
-    // once `isPlaying` is true; re-running now would just issue another play.
-  }
-
-  /// Pauses for the vehicle, then re-reads the verdict.
-  ///
-  /// The car can release playback while the pause is still in flight — a
-  /// stop-and-go — and that transition arrives while [isPlaying] is still true,
-  /// so it cannot resume anything by itself.
-  Future<void> _pauseForRestriction() async {
-    _carPauseInFlight = true;
-    try {
-      await _pause(byCar: true);
-    } catch (e, stackTrace) {
-      appLogger.w('Failed to pause for vehicle restrictions', error: e, stackTrace: stackTrace);
-      // Fail closed: `DD-2` is not satisfied by having tried. Nothing else is
-      // coming to stop this — the restriction already fired — so end the session
-      // rather than leave audio running in a moving car. The native state decides,
-      // for the same reason the caller checks it: the session reads `loading` while
-      // a replacement source resolves, with the previous track still audible.
-      final stillSounding = isPlaying || (_player?.state.playing ?? false);
-      if (!_disposed && !automotivePlaybackAllowedNow() && stillSounding) {
-        try {
-          await stop();
-        } catch (e, stackTrace) {
-          appLogger.w('Failed to stop restricted playback', error: e, stackTrace: stackTrace);
-        }
-      }
-    } finally {
-      _carPauseInFlight = false;
-    }
-    if (_disposed || !automotivePlaybackAllowedNow()) return;
-    _applyCarPlaybackRestrictions();
   }
 
   @override
@@ -1775,9 +1459,6 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     // stop): nothing should come back on the next launch.
     _clearPersistedSession();
     _resumeAfterInterruption = false;
-    // The vehicle's claim dies with the session: whatever plays next is a fresh
-    // decision, and parking must not resume a queue the user never started.
-    _pausedByCarRestriction = false;
     _setStatus(endStatus, forceNotify: true);
 
     await _teardownPlayerAndControls(awaitStop: true);
@@ -1805,16 +1486,10 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     // that tears the session down.
     _hardwareTransport?.unregister();
     _hardwareTransport = null;
-    final receiver = CompanionRemoteReceiver.instance;
-    if (identical(receiver.musicTransport, _remoteTransport)) receiver.musicTransport = null;
     for (final sub in _playerSubs) {
       unawaited(sub.cancel());
     }
     _playerSubs.clear();
-    // The subscriptions above are gone before the player stops, so no
-    // playing=false will reach [_onPlayingChanged]: clear presence here, and
-    // before any await so a video claim's own presence lands after it.
-    unawaited(DiscordRPCService.instance.stopPlayback());
     final player = _player;
     _player = null;
     if (player != null && !player.disposed) {
@@ -2004,10 +1679,6 @@ class MusicPlaybackServiceImpl extends MusicPlaybackService with WidgetsBindingO
     if (_observesLifecycle) {
       WidgetsBinding.instance.removeObserver(this);
       _observesLifecycle = false;
-    }
-    if (_observesCarRestrictions) {
-      CarUxRestrictionsService.instance.listenable.removeListener(_onCarRestrictionsChanged);
-      _observesCarRestrictions = false;
     }
     _coordinator.unregisterMusicSession(_stopForVideoClaim);
     _cancelTimersAndFinalizeTrack();

@@ -1891,7 +1891,7 @@ void main() {
     // No part id and no stream matching on this path: the pick itself rides
     // the progress reports, and the only question is whether the account
     // will keep it.
-    MediaItem meta() => testMediaItem(id: 'jf1', backend: MediaBackend.jellyfin, kind: MediaKind.movie);
+    MediaItem meta() => testMediaItem(id: 'jf1', backend: MediaBackend.plex, kind: MediaKind.movie);
     const playerSubs = [SubtitleTrack(id: '1', language: 'eng', codec: 'subrip')];
     const playerAudio = [AudioTrack(id: '1', language: 'eng', codec: 'aac')];
 
@@ -1929,7 +1929,7 @@ void main() {
       final messages = <String>[];
       final mgr = _make(
         player: player,
-        metadata: testMediaItem(id: 'emby1', backend: MediaBackend.emby, kind: MediaKind.movie),
+        metadata: testMediaItem(id: 'emby1', backend: MediaBackend.plex, kind: MediaKind.movie),
         mediaInfo: _mediaInfoWithSubtitles(),
         memoryEnabler: (_) async => false,
         showMessage: (message, {duration}) => messages.add(message),

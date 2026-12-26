@@ -10,7 +10,6 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:flutter/services.dart';
 import 'package:os_media_controls/os_media_controls.dart';
 import 'package:provider/provider.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../mpv/mpv.dart';
 import '../mpv/player/platform/player_android.dart';
@@ -23,16 +22,7 @@ import '../media/media_server_user_profile.dart';
 import '../media/media_item.dart';
 import '../media/media_item_types.dart';
 import '../media/media_server_client.dart';
-import '../media/episode_collection.dart';
-import '../media/live_tv_support.dart';
-import '../models/livetv_capture_buffer.dart';
-import '../models/livetv_channel.dart';
-import '../services/live_seek_accumulator.dart';
 import '../services/plex_client.dart';
-import '../services/jellyfin_client.dart';
-import '../media/account_preferences.dart';
-import '../media/account_ref.dart';
-import '../utils/session_identifier.dart';
 import '../database/app_database.dart';
 import '../media/media_version.dart';
 import '../models/transcode_quality_preset.dart';
@@ -41,15 +31,11 @@ import '../media/media_part_timeline.dart';
 import '../media/stepped_seek.dart';
 import '../mixins/mounted_set_state_mixin.dart';
 import '../mixins/listenable_bindings_mixin.dart';
-import '../providers/download_provider.dart';
+import '../providers/account_preferences_controller.dart';
 import '../providers/multi_server_provider.dart';
 import '../providers/offline_mode_provider.dart';
 import '../providers/playback_state_provider.dart';
-import '../providers/companion_remote_provider.dart';
 import '../services/fullscreen_state_manager.dart';
-import '../services/car_ux_restrictions_service.dart';
-import '../services/driver_distraction.dart';
-import '../services/discord_rpc_service.dart';
 import '../services/trackers/tracker_coordinator.dart';
 import '../services/episode_navigation_service.dart';
 import '../services/apple_tv_remote_touch_service.dart';
@@ -83,39 +69,32 @@ import '../services/video_volume_controller.dart';
 import '../services/pip_service.dart';
 import '../services/shader_service.dart';
 import '../providers/shader_provider.dart';
-import '../providers/account_preferences_controller.dart';
 import '../utils/app_logger.dart';
 import '../utils/dialogs.dart';
 import '../utils/iphone_duo.dart';
 import '../utils/log_redaction_manager.dart';
 import '../utils/immersive_mode_guard.dart';
-import '../utils/live_tv_player_navigation.dart';
 import '../utils/player_utils.dart';
 import '../utils/orientation_helper.dart';
 import '../utils/platform_detector.dart';
 import '../utils/provider_extensions.dart';
+import '../utils/session_identifier.dart';
 import '../utils/snackbar_helper.dart';
 import '../utils/stream_buffer_sizing.dart';
 import '../utils/video_player_navigation.dart';
-import '../utils/android_exit_diagnostics.dart';
 import 'video_player/completion_latch.dart';
 import 'video_player/episode_session_state.dart';
 import 'video_player/first_frame_gate.dart';
 import 'video_player/frame_rate_matcher.dart';
 import 'video_player/player_output_format.dart';
-import 'video_player/companion_remote_binding.dart';
 import 'video_player/media_controls_screen_controller.dart';
 import 'video_player/media_reload_outcome.dart';
 import 'video_player/spurious_eof_recovery.dart';
-import 'video_player/live_stream_retry.dart';
-import 'video_player/live_timeline_report.dart';
 import 'video_player/wakelock_controller.dart';
 import 'video_player/playback_failure_action.dart';
 import 'video_player/playback_transition_gate.dart';
 import 'video_player/open_http_503_watchdog.dart';
 import 'video_player/open_failure_log.dart';
-import 'video_player/live_tv_session_args.dart';
-import 'video_player/live_tv_session_state.dart';
 import 'video_player/tv_background_suspend_policy.dart';
 import 'video_player/tv_background_suspend_state.dart';
 import 'video_player/visual_effects_controller.dart';
@@ -136,13 +115,12 @@ import '../watch_together/models/watch_copy.dart';
 import '../watch_together/services/player_adapter.dart';
 import '../utils/error_message_utils.dart';
 
-part 'video_player/parts/companion_remote.dart';
+part 'video_player/parts/track_cycling.dart';
 part 'video_player/parts/display_matching.dart';
 part 'video_player/parts/episode_navigation.dart';
 part 'video_player/parts/episode_queue.dart';
 part 'video_player/parts/errors.dart';
 part 'video_player/parts/lifecycle.dart';
-part 'video_player/parts/live_tv.dart';
 part 'video_player/parts/pip.dart';
 part 'video_player/parts/playback_open.dart';
 part 'video_player/parts/playback_prompts.dart';
@@ -458,23 +436,6 @@ TrackPreferencePersister _plexTrackPersister(PlexClient client) {
       : client.selectStreams(partId, subtitleStreamID: streamID);
 }
 
-/// Builds a [TrackSelectionMemoryEnabler] for the MediaBrowser account
-/// [client] plays as. The pick itself reaches the server in the progress
-/// reports; this turns on the account flag the server needs to keep it
-/// ([AccountPreferencesController.ensureRemembersTrackSelections]).
-TrackSelectionMemoryEnabler _mediaBrowserTrackMemoryEnabler(
-  JellyfinClient client,
-  AccountPreferencesController accountPreferences,
-) {
-  final ref = AccountRef.mediaBrowser(backend: client.dialect.backend, connectionId: client.connection.id);
-  return (trackType) => accountPreferences.ensureRemembersTrackSelections(
-    ref,
-    trackType == 'audio'
-        ? AccountPreferenceKey.rememberAudioSelections
-        : AccountPreferenceKey.rememberSubtitleSelections,
-  );
-}
-
 class VideoPlayerScreen extends StatefulWidget {
   final MediaItem metadata;
   final AudioTrack? preferredAudioTrack;
@@ -507,11 +468,7 @@ class VideoPlayerScreen extends StatefulWidget {
   /// Plex audio track (fallback: first).
   final int? selectedAudioStreamId;
 
-  /// Present iff this screen plays live TV; carries the whole live launch
-  /// state (see [LiveTvSessionArgs]).
-  final LiveTvSessionArgs? live;
-
-  bool get isLive => live != null;
+  bool get isLive => false;
 
   const VideoPlayerScreen({
     super.key,
@@ -525,7 +482,6 @@ class VideoPlayerScreen extends StatefulWidget {
     this.isOffline = false,
     this.selectedQualityPreset,
     this.selectedAudioStreamId,
-    this.live,
     this.watchTogetherCopy,
     this.initialPosition,
     this.strictMediaSelection = false,
@@ -539,12 +495,6 @@ class VideoPlayerScreen extends StatefulWidget {
 
 class VideoPlayerScreenState extends State<VideoPlayerScreen>
     with WidgetsBindingObserver, MountedSetStateMixin, ListenableBindingsMixin {
-  /// How close to the capture buffer's end counts as "live". A live-edge
-  /// transcode starts behind the buffer's edge by tuner ingest and encoder
-  /// start-up latency (10–20 s observed), so a tighter threshold would flag
-  /// a freshly tuned stream as time-shifted. Matches Plex's own client.
-  static const int _liveEdgeThresholdSeconds = 15;
-
   // Track the currently active route target to guard duplicate navigation and
   // project the server-qualified media key to housekeeping consumers.
   static final VideoPlayerActiveRouteGuard _activeRouteGuard = VideoPlayerActiveRouteGuard();
@@ -684,9 +634,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     final state = current?.state;
     final ready = _firstFrame.rendered;
     final failed = _hasFatalPlaybackError || _playerInitializationError != null;
-    final blocker = !automotivePlaybackAllowedNow()
-        ? 'automotiveRestricted'
-        : (_showStillWatchingPrompt || _episode.showPlayNextDialog)
+    final blocker = (_showStillWatchingPrompt || _episode.showPlayNextDialog)
         ? 'confirmationRequired'
         : widget.launchObserver?.blocker;
     // An EOF the screen is already acting on — resolving the adjacent
@@ -846,20 +794,6 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   bool get _isReplacingWithVideo => _videoPlayerRoute?.isReplacingWithVideo ?? false;
   ScrubPreviewSource? _scrubPreviewSource;
 
-  /// Live TV session state (tune identity, heartbeats, capture buffer,
-  /// retry ladder) — inert for VOD screens. See [LiveTvSessionState].
-  late final LiveTvSessionState _live = LiveTvSessionState(widget.live);
-
-  /// Coalesces rapid relative live-TV skips into a single transcode re-open so
-  /// mashing skip-forward can't compound into an overshoot to live (#1253).
-  /// Lazily built; its closures read the current live state on each call.
-  late final LiveSeekAccumulator _liveSeek = LiveSeekAccumulator(
-    seek: _runLiveSeek,
-    currentEpoch: () => _rawPositionEpoch,
-    bounds: _liveSeekBounds,
-    onChanged: _onLiveSeekTargetChanged,
-  );
-
   /// Coalesces relative skips that arrive in bursts — the OS media session,
   /// the companion remote, the screen-level transport keys — into a single
   /// absolute seek (#1375).
@@ -1002,10 +936,10 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     manager: () => _mediaControlsManager,
     player: () => player,
     isMounted: () => mounted && !_shuttingDown,
-    isLive: widget.isLive,
-    hasLiveSeekWindow: () => _live.captureBuffer != null,
-    hasNextLiveChannel: () => _hasNextChannel,
-    hasPreviousLiveChannel: () => _hasPreviousChannel,
+    isLive: false,
+    hasLiveSeekWindow: () => false,
+    hasNextLiveChannel: () => false,
+    hasPreviousLiveChannel: () => false,
     isPlaybackHeld: () => _playbackHeldForProfileSelection,
     shouldSkipForPip: () => _shouldSkipForPip,
     isPlayerInitialized: () => _isPlayerInitialized,
@@ -1058,22 +992,6 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   int _userRateOperation = 0;
   Future<void> _userRateMutation = Future<void>.value();
   Completer<void>? _nativeSeekDrain;
-
-  late final CompanionRemoteBinding _companionRemote = CompanionRemoteBinding(
-    player: () => player,
-    isMounted: () => mounted,
-    canControlPlayback: () => _canControlPlayback(),
-    volumeController: () => _volumeController,
-    hasNextItem: () => _hasNextItem,
-    onStop: () => _handleBackButton(),
-    onNavigateToNextItem: _navigateToNextItem,
-    onNavigateToPreviousItem: _navigateToPreviousItem,
-    skipByConfiguredStep: ({required bool forward}) => _skipByConfiguredStep(forward: forward),
-    onCycleSubtitles: () => _cycleSubtitleTrack(),
-    onCycleAudio: () => _cycleAudioTrack(),
-    onHome: () => _handleHomeButton(),
-    readProvider: () => context.read<CompanionRemoteProvider>(),
-  );
 
   /// Backend-neutral lookup. Returns whichever client (Plex or Jellyfin)
   /// owns this item. Used by the player initialization path.
@@ -1222,24 +1140,13 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   Future<void> _playWithPlaybackIntent(Player currentPlayer) {
     if (_shuttingDown) return Future<void>.value();
-    if (!automotivePlaybackAllowedNow()) {
-      _playbackIntentShouldPlay = false;
-      appLogger.d('Playback blocked while Android Automotive app is not resumed');
-      return Future<void>.value();
-    }
     if (_playbackHeldForProfileSelection) {
       _playbackIntentShouldPlay = false;
       appLogger.d('Playback held while the profile picker covers the player');
       return Future<void>.value();
     }
     _playbackIntentShouldPlay = true;
-    if (widget.isLive && _live.retryFailed) {
-      return _retryLiveStreamForPlayIntent();
-    }
     if (_eofRecovery.parked && _transitionGate.transition == PlaybackTransition.idle) {
-      // Parked on a dead stream: play/pause on a drained cache is a no-op
-      // (mpv doesn't even flip `pause` on EOF), so any press means "get my
-      // video back" — rebuild the stream instead (#1520).
       return _eofRecovery.retry(reason: 'play pressed');
     }
     return currentPlayer.play();
@@ -1252,16 +1159,9 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   Future<void> _playOrPauseWithPlaybackIntent(Player currentPlayer) {
     if (_shuttingDown) return Future<void>.value();
-    if (!automotivePlaybackAllowedNow()) {
-      appLogger.d('Play/pause requested while Android Automotive app is not resumed; keeping playback paused');
-      return _pauseWithPlaybackIntent(currentPlayer);
-    }
     if (_playbackHeldForProfileSelection) {
       appLogger.d('Play/pause requested while the profile picker covers the player; keeping playback paused');
       return _pauseWithPlaybackIntent(currentPlayer);
-    }
-    if (widget.isLive && _live.retryFailed) {
-      return _playWithPlaybackIntent(currentPlayer);
     }
     if (_eofRecovery.parked && _transitionGate.transition == PlaybackTransition.idle) {
       _playbackIntentShouldPlay = true;
@@ -1371,11 +1271,6 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   @visibleForTesting
   Future<void> debugStartPlaybackForTesting() => _startPlayback();
 
-  /// A channel zap, awaited to its end: the transports fire it and forget,
-  /// and its display negotiation outlives the zap's own transition.
-  @visibleForTesting
-  Future<void> debugSwitchLiveChannelForTesting(int delta) => _switchLiveChannel(delta);
-
   /// Adjacency otherwise arrives from the backend's queue containers, which
   /// no widget test stands up; this seeds what [_loadAdjacentEpisodes] would
   /// have committed so an EOF can take the present-next path.
@@ -1419,7 +1314,6 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       _wtRoomOpen = widget.watchTogetherCopy != null;
       _registerWithWatchTogether();
     }
-    unawaited(AndroidExitDiagnostics.markUiState(AndroidUiState.player));
 
     // Fullscreen entered from here on is the player's to drop; whatever was
     // already fullscreen belongs to the app window (#1624).
@@ -1534,76 +1428,14 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     }
 
     WidgetsBinding.instance.addObserver(this);
-    if (PlatformDetector.isAutomotive()) {
-      // Driving normally reaches this screen as a lifecycle event, because the
-      // system puts its blocking activity over a non-distraction-optimized app.
-      // Not always: restrictions are per display, so a session the driver is not
-      // looking at can be restricted while this activity stays resumed. `DD-3`
-      // gives video no exemption, so take the vehicle's word directly too.
-      CarUxRestrictionsService.instance.ensureStarted();
-      CarUxRestrictionsService.instance.listenable.addListener(_handleCarRestrictionsChanged);
-    }
 
-    _companionRemote.bind();
     _setupAppleTvRemotePlaybackActions();
 
     _sleepTimerSubscription = SleepTimerService().onPrompt.listen((_) {
       if (mounted) _showStillWatchingDialog();
     });
 
-    if (PlatformDetector.isAutomotive()) {
-      unawaited(_startPlayerInitializationOnceVehicleAnswers());
-    } else {
-      unawaited(_startPlayerInitialization(replaceCurrent: false));
-    }
-  }
-
-  /// A car must not start video before the vehicle has spoken: `DD-3` gives video
-  /// no exemption while driving, so a cold start would otherwise play until the
-  /// verdict lands. The wait is bounded by the service, so a car that cannot
-  /// answer only delays this by that budget and then falls back to lifecycle
-  /// gating — which, for a screen the user just opened, permits playback.
-  Future<void> _startPlayerInitializationOnceVehicleAnswers() async {
-    await CarUxRestrictionsService.instance.ensureResolved();
-    if (!mounted) return;
-    await _startPlayerInitialization(replaceCurrent: false);
-  }
-
-  /// The vehicle started requiring distraction optimization (`DD-3`).
-  ///
-  /// Pauses only. The backgrounding path is deliberately not reused: it hides the
-  /// render surface, suspends the live timeline and marks Watch Together
-  /// backgrounded, all of which `_handleAppResumed` undoes — and no resume event
-  /// is coming, because the activity never left the foreground. The playback gate
-  /// keeps this paused until the vehicle releases it.
-  void _handleCarRestrictionsChanged() {
-    if (!mounted) return;
-    if (automotivePlaybackAllowedNow()) {
-      // The room catches the player up, if it stopped waiting for this user.
-      _watchTogetherProvider?.setVehicleRestricted(false);
-      return;
-    }
-    _enqueueLifecycleTransition('restricted_automotive', _pauseForVehicleRestriction);
-  }
-
-  Future<void> _pauseForVehicleRestriction() async {
-    final currentPlayer = player;
-    // Deliberately not gated on `state.isActive`: that is `playing && !completed`, which is false
-    // for the whole of a rebuffer while the native side still intends to play. Skipping here would
-    // leave the play intent standing, and playback would start the moment the buffer fills.
-    if (currentPlayer == null || !_isPlayerInitialized) return;
-    try {
-      await _pauseWithoutDisturbingTheRoom(currentPlayer);
-    } catch (e, stackTrace) {
-      appLogger.w('Failed to pause video for vehicle restrictions', error: e, stackTrace: stackTrace);
-      // Fail closed: `DD-3` is not satisfied by having tried, and the restriction has already
-      // fired, so nothing else is coming to stop this session.
-      try {
-        await currentPlayer.stop();
-      } catch (e, stackTrace) {
-        appLogger.w('Failed to stop restricted video', error: e, stackTrace: stackTrace);
-      }
-    }
+    unawaited(_startPlayerInitialization(replaceCurrent: false));
   }
 
   @override
@@ -2338,7 +2170,6 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
     final completer = Completer<void>();
     _routeExitOperation = completer.future;
-    final onHome = _companionRemote.savedOnHome;
     final navigationReady = Completer<void>();
     final deadline = Timer(_routeExitNavigationBudget, navigationReady.complete);
     final cleanup = Future<void>.sync(() => _shutdownVideo(pauseForRouteExit: !stop));
@@ -2356,7 +2187,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       try {
         await navigationReady.future;
         deadline.cancel();
-        _removePlayerRoute(navigator, route, navigateHome: navigateHome, onHome: onHome);
+        _removePlayerRoute(navigator, route, navigateHome: navigateHome);
         completer.complete();
       } catch (error, stackTrace) {
         completer.completeError(error, stackTrace);
@@ -2474,11 +2305,8 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     _playerInitializationGeneration++;
     _frameRate.dispose();
     WidgetsBinding.instance.removeObserver(this);
-    CarUxRestrictionsService.instance.listenable.removeListener(_handleCarRestrictionsChanged);
 
     _transitionGate.completeIdleWaiters();
-
-    _companionRemote.unbind();
 
     final isReplacingWithVideo = _isReplacingWithVideo;
     // A player taking over in the room (the next episode, the room's next
@@ -2506,7 +2334,6 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     // Disposing the tracker stops producers, not its retained terminal report.
     _progressTracker?.stopTracking();
     _progressTracker?.dispose();
-    _stopLiveTimelineUpdates();
 
     _detachPipStateListener();
     if (_pipInitialized) unawaited(PipService.setAutoPipReady(ready: false));
@@ -2538,9 +2365,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     _stillWatchingTimer?.cancel();
     _stillWatchingCountdown.dispose();
 
-    _liveSeek.dispose();
     _relativeSkip.dispose();
-    _live.cancelClockOpens();
 
     _playNextCancelFocusNode.dispose();
     _playNextConfirmFocusNode.dispose();
@@ -2556,7 +2381,6 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     _mediaControlsManager?.clear();
     _mediaControlsManager?.dispose();
 
-    DiscordRPCService.instance.stopPlayback();
     TrackerCoordinator.instance.stopPlayback();
 
     // Released before the scope closes and the display mode is restored, so
@@ -2611,7 +2435,6 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       unawaited(_restoreSystemUiAndOrientation());
     }
 
-    Sentry.addBreadcrumb(Breadcrumb(message: 'Player dispose', category: 'player'));
     final volumeController = _volumeController;
     _volumeController = null;
     volumeController?.dispose();
@@ -2625,9 +2448,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
           .timeout(const Duration(seconds: 2), onTimeout: () {})
           .then((_) => playerToDispose.dispose(preserveDisplayMode: isReplacingWithVideo));
     }
-    if (_activeRouteGuard.clear(this)) {
-      unawaited(AndroidExitDiagnostics.markUiState(AndroidUiState.mainScreen));
-    }
+    _activeRouteGuard.clear(this);
     super.dispose();
     _routeDisposed.complete();
   }
@@ -2984,13 +2805,8 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     _episode.autoPlayTimer?.cancel();
     _stillWatchingTimer?.cancel();
     _abortCurrentOpen('playback shutdown');
-    _liveSeek.cancel();
     _relativeSkip.cancel();
-    _live.cancelClockOpens();
-    _live.resumeTimelineOnResume = false;
-    _stopLiveTimelineUpdates();
     _progressTracker?.stopTracking();
-    _companionRemote.unbind();
     unawaited(_releaseWatchTogether(continuing: false));
     _detachPipStateListener();
     _clearAutoPipEnteringCallback();
@@ -3022,11 +2838,6 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   }
 
   Future<void> _sendStoppedProgressOnce({Duration? positionOverride}) {
-    if (widget.isLive) {
-      _stopLiveTimelineUpdates();
-      return _sendLiveTimeline('stopped');
-    }
-
     final tracker = _progressTracker;
     if (tracker == null) return Future<void>.value();
 

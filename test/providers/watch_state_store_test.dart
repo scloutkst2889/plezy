@@ -41,7 +41,7 @@ var _testSequence = 0;
 
 final _episode = testMediaItem(
   id: 'episode-1',
-  backend: MediaBackend.jellyfin,
+  backend: MediaBackend.plex,
   kind: MediaKind.episode,
   parentId: 'season-1',
   grandparentId: 'show-1',
@@ -171,7 +171,7 @@ void main() {
 
     final season = testMediaItem(
       id: 'season-1',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       kind: MediaKind.season,
       parentId: 'show-1',
       serverId: 'jf-machine',
@@ -443,7 +443,7 @@ void main() {
       final observed = _episode.copyWith(viewCount: 0);
       final sibling = testMediaItem(
         id: 'episode-2',
-        backend: MediaBackend.jellyfin,
+        backend: MediaBackend.plex,
         kind: MediaKind.episode,
         parentId: 'season-1',
         grandparentId: 'show-1',

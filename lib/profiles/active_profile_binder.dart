@@ -418,17 +418,12 @@ class ActiveProfileBinder {
       // profile. Always set the filter to the bound set (even when empty) so
       // a profile with no connections shows nothing — falling back to "all
       // visible" on empty would leak servers attached to other profiles.
-      final jellyfinConnectionIds = <String>{
-        for (final pc in joinRows)
-          if (connectionsById[pc.connectionId] case JellyfinConnection(:final id)) id,
-      };
       for (final serverId in serverManager.registeredServerIds) {
         final belongs = visibleServerIds.contains(serverId) || expectedServerIds.contains(serverId);
         if (belongs &&
             !serverManager.isRegisteredForOtherProfile(
               ServerId(serverId),
               profileId: profile.id,
-              jellyfinConnectionIds: jellyfinConnectionIds,
             )) {
           continue;
         }
@@ -503,8 +498,6 @@ class ActiveProfileBinder {
       switch (connectionsById[pc.connectionId]) {
         case final PlexAccountConnection account:
           expected.addAll(plexMembership(account));
-        case JellyfinConnection(:final serverMachineId):
-          expected.add(serverMachineId);
         case null:
           break;
       }
@@ -654,9 +647,6 @@ class ActiveProfileBinder {
               generation: generation,
             ),
           );
-        case JellyfinConnection():
-          expected.add(conn.serverMachineId);
-          futures.add(_bindMediaBrowser(conn, profileId: profile.id, generation: generation));
       }
     }
     final results = await Future.wait(futures);
@@ -1189,25 +1179,6 @@ class ActiveProfileBinder {
     // filter by MultiServerProvider when the status emission this triggers
     // lands.
     await serverManager.refreshTokensForProfile(account.copyWith(servers: fresh), profileId: profileId);
-  }
-
-  Future<_ProfileBindResult> _bindMediaBrowser(
-    JellyfinConnection conn, {
-    required String profileId,
-    required int generation,
-  }) async {
-    final ok = await serverManager.addJellyfinConnection(conn);
-    if (!_isCurrentBind(profileId, generation)) {
-      return _ProfileBindResult(visibleServerIds: const {}, expectedServerIds: {conn.serverMachineId});
-    }
-    // `addJellyfinConnection` registers the client even when the health probe
-    // returns a refusal. Keep that server in the active profile's visibility
-    // filter so the refusal banner can surface it instead of hiding it as if
-    // the profile had no server.
-    if (ok || serverManager.refusedServerIds.contains(conn.serverMachineId)) {
-      return _ProfileBindResult.visible({conn.serverMachineId});
-    }
-    return _ProfileBindResult(visibleServerIds: const {}, expectedServerIds: {conn.serverMachineId});
   }
 
   bool _isCurrentBind(String profileId, int generation) {

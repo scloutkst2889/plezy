@@ -9,13 +9,9 @@ import '../../media/ids.dart';
 import '../../media/media_item.dart';
 import '../../media/media_kind.dart';
 import '../../media/media_server_client.dart';
-import '../../models/livetv_channel.dart';
 import '../../providers/catalog_sources_provider.dart';
-import '../../providers/download_provider.dart';
 import '../../providers/multi_server_provider.dart';
 import '../../utils/app_logger.dart';
-import '../../utils/global_key_utils.dart';
-import '../../utils/live_tv_player_navigation.dart';
 import '../../utils/snackbar_helper.dart';
 import '../../utils/video_player_navigation.dart';
 import '../catalog/plex_catalog_source.dart';
@@ -35,14 +31,11 @@ Future<void> launchDeepLink(BuildContext context, DeepLink link, {required bool 
       return;
     case PlayLink():
       await _launchPlayLink(context, link, isOffline: isOffline);
-    case LiveLink():
-      await _launchLiveLink(context, link, isOffline: isOffline);
   }
 }
 
 Future<void> _launchPlayLink(BuildContext context, PlayLink link, {required bool isOffline}) async {
   final multiServer = context.read<MultiServerProvider>();
-  final downloads = context.read<DownloadProvider>();
   final plexCatalog = context
       .read<CatalogSourcesProvider>()
       .connectedSources
@@ -60,10 +53,7 @@ Future<void> _launchPlayLink(BuildContext context, PlayLink link, {required bool
         serverIds: multiServer.expectedServerIds.toSet(),
         plexGuid: target.plexGuid,
       ),
-      downloadedItem: (serverId, itemId) {
-        final globalKey = buildGlobalKey(serverId, itemId);
-        return downloads.isDownloaded(globalKey) ? downloads.getMetadata(globalKey) : null;
-      },
+      downloadedItem: (_, _) => null,
       resolvePlexHash: plexCatalog == null
           ? null
           : (target) async => (await plexCatalog.resolveItemIds(target.kind, target.ids))?.plex,
@@ -357,60 +347,3 @@ MediaItem _onServer(MediaItem item, ServerId serverId) =>
 /// nothing watched the first (best) copy.
 T _watchedLast<T>(List<T> entries, MediaItem Function(T entry) item) =>
     entries.reduce((a, b) => (item(b).lastViewedAt ?? 0) > (item(a).lastViewedAt ?? 0) ? b : a);
-
-Future<void> _launchLiveLink(BuildContext context, LiveLink link, {required bool isOffline}) async {
-  final multiServer = context.read<MultiServerProvider>();
-  List<LiveTvServerInfo> sources() => multiServer.liveTvServers
-      .where((source) => link.serverId == null || source.serverId == link.serverId)
-      .toList(growable: false);
-
-  var found = sources();
-  if (found.isEmpty && !isOffline) {
-    // Live TV servers are known once their server has connected and been
-    // probed; right after a cold start or a wake-up that may still be going.
-    final serverId = link.serverId;
-    await waitForServers(
-      multiServer,
-      () => serverId == null ? multiServer.hasConnectedServers : multiServer.isServerOnline(serverId),
-      timeout: deepLinkServerWait,
-    );
-    if (!context.mounted) return;
-    await multiServer.checkLiveTvAvailability();
-    found = sources();
-  }
-  if (!context.mounted) return;
-  if (found.isEmpty) {
-    appLogger.w('Live link: no Live TV server${link.serverId == null ? '' : ' ${link.serverId}'}');
-    showMainSnackBar(t.deepLinks.noLiveTv);
-    return;
-  }
-
-  final channels = <LiveTvChannel>[];
-  for (final source in found) {
-    final client = multiServer.getClientForServer(ServerId(source.serverId));
-    if (client == null) continue;
-    try {
-      final rows = await client.liveTv.fetchChannels(lineup: source.lineup);
-      channels.addAll(rows.map((c) => c.copyWith(serverId: source.serverId, liveDvrKey: source.dvrKey)));
-    } catch (e, stackTrace) {
-      appLogger.w('Live link: fetching channels from ${source.serverId} failed', error: e, stackTrace: stackTrace);
-    }
-  }
-  if (!context.mounted) return;
-
-  final match = link.selectChannel(channels);
-  if (match == null) {
-    appLogger.w('Live link: channel "${link.channel}" not found');
-    showMainSnackBar(t.deepLinks.channelNotFound(channel: link.channel));
-    return;
-  }
-  unawaited(
-    navigateToLiveTv(
-      context,
-      multiServer: multiServer,
-      channel: match,
-      channels: channels,
-      startPosition: link.startPosition,
-    ),
-  );
-}

@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/connection/connection_registry.dart';
 import 'package:plezy/database/app_database.dart';
-import 'package:plezy/database/download_operations.dart';
 import 'package:plezy/profiles/active_profile_binder.dart';
 import 'package:plezy/profiles/active_profile_provider.dart';
 import 'package:plezy/profiles/plex_home_service.dart';
@@ -261,47 +260,6 @@ void main() {
     expect(SystemShelfService().debugActiveOwner, 'owner');
   });
 
-  testWidgets('connectivity-only bind failure keeps a downloads-owning profile active offline', (tester) async {
-    final harness = await _pumpHarness(tester, channel, simulateBindingRollback: true);
-    addTearDown(harness.dispose);
-    final binder = harness.rollbackBinder!;
-    binder.lastBindFailureConnectivityOnly = true;
-    await harness.database.addDownloadOwner(profileId: 'target', globalKey: 'srv-1/episode-1');
-
-    final activated = await switchProfileFromUi(harness.context, harness.target);
-
-    expect(activated, isTrue);
-    expect(harness.active.activeId, 'target');
-    expect(SystemShelfService().debugActiveOwner, 'target');
-    expect((await StorageService.getInstance()).getActiveProfileId(), 'target');
-    expect(binder.rebindStarted.isCompleted, isFalse);
-    expect(harness.events, isNot(contains('rebind:owner')));
-    await tester.pump();
-    expect(find.byType(SnackBar), findsNothing);
-  });
-
-  testWidgets('a switch whose screen is torn down mid-switch still keeps a downloads-owning profile offline', (
-    tester,
-  ) async {
-    final harness = await _pumpHarness(tester, channel, simulateBindingRollback: true, gateTargetBindingFailure: true);
-    addTearDown(harness.dispose);
-    final binder = harness.rollbackBinder!;
-    binder.lastBindFailureConnectivityOnly = true;
-    await harness.database.addDownloadOwner(profileId: 'target', globalKey: 'srv-1/episode-1');
-
-    final switchFuture = switchProfileFromUi(harness.context, harness.target);
-    await binder.targetBindingStarted.future;
-    // Discover's profile menu: the activation rebuilds the profile-scoped
-    // subtree the switch was started from.
-    await tester.pumpWidget(const SizedBox.shrink());
-    expect(harness.context.mounted, isFalse);
-    binder.targetBindingRelease!.complete();
-
-    expect(await switchFuture, isTrue);
-    expect(harness.active.activeId, 'target');
-    expect(binder.rebindStarted.isCompleted, isFalse);
-  });
-
   testWidgets('rollback to a Plex Home profile reuses its verified token instead of asking for its PIN', (
     tester,
   ) async {
@@ -325,24 +283,6 @@ void main() {
     addTearDown(harness.dispose);
     final binder = harness.rollbackBinder!;
     binder.lastBindFailureConnectivityOnly = true;
-
-    final switchFuture = switchProfileFromUi(harness.context, harness.target);
-    await binder.rebindStarted.future;
-    binder.allowRebind.complete();
-
-    expect(await switchFuture, isFalse);
-    expect(harness.active.activeId, 'owner');
-    expect(binder.boundClientProfileId, 'owner');
-    expect(SystemShelfService().debugActiveOwner, 'owner');
-    await tester.pump();
-    expect(find.byType(SnackBar), findsOneWidget);
-  });
-
-  testWidgets('non-connectivity bind failure rolls back even when the profile owns downloads', (tester) async {
-    final harness = await _pumpHarness(tester, channel, simulateBindingRollback: true);
-    addTearDown(harness.dispose);
-    final binder = harness.rollbackBinder!;
-    await harness.database.addDownloadOwner(profileId: 'target', globalKey: 'srv-1/episode-1');
 
     final switchFuture = switchProfileFromUi(harness.context, harness.target);
     await binder.rebindStarted.future;

@@ -4,8 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/media/account_preferences.dart';
 import 'package:plezy/media/account_preferences_source.dart';
 import 'package:plezy/media/account_ref.dart';
-import 'package:plezy/media/media_backend.dart';
-import 'package:plezy/models/jellyfin/jellyfin_account_preferences.dart';
 import 'package:plezy/services/account_preferences_repository.dart';
 
 void main() {
@@ -51,45 +49,6 @@ void main() {
     source.readResult.complete(oldPreferences);
     await staleRead;
     expect(repository.cached(ref)?.defaultAudioLanguage, 'fra');
-  });
-
-  test('concurrent account updates preserve disjoint full-configuration changes', () async {
-    const account = AccountRef.mediaBrowser(backend: MediaBackend.jellyfin, connectionId: 'server/user');
-    final source = _ConfigurationSource();
-    final sourceGate = Completer<AccountPreferencesSource?>();
-    var sourceLookups = 0;
-    final repository = AccountPreferencesRepository(
-      sourceFor: (_) {
-        sourceLookups++;
-        return sourceGate.future;
-      },
-    );
-    addTearDown(repository.dispose);
-
-    final first = repository.update(account, AccountPreferencesPatch.of(AccountPreferenceKey.autoSelectAudio, true));
-    final second = repository.update(
-      account,
-      AccountPreferencesPatch.of(AccountPreferenceKey.hidePlayedInLatest, true),
-    );
-    final updates = Future.wait([first, second]);
-    await pumpEventQueue();
-    expect(sourceLookups, 1);
-    sourceGate.complete(source);
-    await source.firstReadStarted.future;
-    await pumpEventQueue();
-    expect(sourceLookups, 1);
-    source.firstWriteGate.complete();
-    await updates;
-
-    expect(source.configuration, {
-      'PlayDefaultAudioTrack': false,
-      'HidePlayedInLatest': true,
-      'OrderedViews': ['movies', 'shows'],
-    });
-    final cached = repository.cached(account)!;
-    expect(cached.autoSelectAudio, isTrue);
-    expect(cached.hidePlayedInLatest, isTrue);
-    expect(sourceLookups, 2);
   });
 
   test('a failed source lookup releases the next queued writer', () async {
@@ -354,35 +313,5 @@ class _PendingSource extends AccountPreferencesSource {
     written = patch;
     writeStarted.complete();
     return writeResult.future;
-  }
-}
-
-class _ConfigurationSource extends AccountPreferencesSource {
-  Map<String, dynamic> configuration = {
-    'PlayDefaultAudioTrack': true,
-    'HidePlayedInLatest': false,
-    'OrderedViews': ['movies', 'shows'],
-  };
-  final firstReadStarted = Completer<void>();
-  final firstWriteGate = Completer<void>();
-
-  @override
-  AccountPreferencesCapabilities get capabilities => AccountPreferencesCapabilities.jellyfin;
-
-  @override
-  Future<AccountPreferences> read() async => JellyfinAccountPreferences.fromConfiguration(configuration);
-
-  @override
-  Future<AccountPreferences> write(AccountPreferencesPatch patch, {void Function()? checkCurrent}) async {
-    // A MediaBrowser POST replaces the entire Configuration from a fresh
-    // read. Delay the first POST so an overlapping write would lose a key.
-    final merged = JellyfinAccountPreferences.mergePatch(configuration, patch);
-    if (!firstReadStarted.isCompleted) {
-      firstReadStarted.complete();
-      await firstWriteGate.future;
-    }
-    checkCurrent?.call();
-    configuration = merged;
-    return read();
   }
 }

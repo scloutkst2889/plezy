@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 import '../media/media_item.dart';
 import '../media/media_playlist.dart';
 import '../media/media_server_client.dart';
-import '../providers/download_provider.dart';
 import '../providers/multi_server_provider.dart';
 import '../utils/provider_extensions.dart';
 import '../services/media_list_playback_launcher.dart';
@@ -47,22 +46,6 @@ abstract class BaseMediaListDetailScreen<T extends StatefulWidget> extends State
     MediaPlaylist(:final serverId) => serverId,
     _ => null,
   };
-
-  /// Sync-rule global key for the displayed collection/playlist, keyed to the
-  /// item's own server when it has one and to the resolved client's otherwise.
-  String get syncRuleKey {
-    final client = mediaClient;
-    final id = switch (mediaItem) {
-      MediaItem(:final id) => id,
-      MediaPlaylist(:final id) => id,
-      _ => '',
-    };
-    return context.read<DownloadProvider>().syncRuleKeyForClient(
-      client,
-      id,
-      serverId: ServerId(_mediaItemServerId ?? client.serverId),
-    );
-  }
 
   String? _resolveMediaItemServerId() {
     final serverId = _mediaItemServerId;
@@ -124,9 +107,6 @@ abstract class BaseMediaListDetailScreen<T extends StatefulWidget> extends State
   /// next remove or move still addresses this entry.
   static MediaItem _keepPlaylistEntry(MediaItem previous, MediaItem updated) => switch ((previous, updated)) {
     (PlexMediaItem(:final playlistItemId?), final PlexMediaItem refreshed) when refreshed.playlistItemId == null =>
-      refreshed.copyWith(playlistItemId: playlistItemId),
-    (JellyfinMediaItem(:final playlistItemId?), final JellyfinMediaItem refreshed)
-        when refreshed.playlistItemId == null =>
       refreshed.copyWith(playlistItemId: playlistItemId),
     _ => updated,
   };

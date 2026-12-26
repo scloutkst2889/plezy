@@ -100,44 +100,8 @@ extension _VideoPlayerEpisodeQueueMethods on VideoPlayerScreenState {
     }
   }
 
-  /// Load next/previous episodes from locally downloaded content.
-  AdjacentEpisodes _loadAdjacentEpisodesOffline(MediaItem metadata) {
-    if (!metadata.isEpisode) return const AdjacentEpisodes.unavailable();
-
-    final showKey = metadata.seriesGlobalKey;
-    if (showKey == null) return const AdjacentEpisodes.unavailable();
-
-    try {
-      final downloadProvider = context.read<DownloadProvider>();
-      final episodes = downloadProvider.getDownloadedEpisodesForShow(showKey);
-      if (episodes.isEmpty) return const AdjacentEpisodes.failed();
-
-      // The shared client-side watch order (Specials placed per the
-      // specialsOrdering preference; no server order exists offline), so
-      // offline next/prev matches what "download next N" selects and the
-      // offline OnDeck list (#1416/#1414/#1952). Copy first so the provider's
-      // cached list isn't reordered.
-      final sorted = List<MediaItem>.from(episodes);
-      sortEpisodesByWatchOrder(sorted);
-      final currentIdx = sorted.indexWhere((ep) => ep.id == metadata.id);
-      if (currentIdx == -1) return const AdjacentEpisodes.failed();
-
-      // Same-file siblings are skipped by file-path intersection of the
-      // stored metadata (#1500) — offline media info doesn't carry the
-      // server part id, so the helpers compare the items' own parts.
-      final previous = previousEpisodeSkippingSameFile(sorted, currentIdx);
-      final next = nextEpisodeSkippingSameFile(sorted, currentIdx);
-      return AdjacentEpisodes(
-        next: next,
-        previous: previous,
-        nextStatus: next == null ? QueueNavigationStatus.boundary : QueueNavigationStatus.found,
-        previousStatus: previous == null ? QueueNavigationStatus.boundary : QueueNavigationStatus.found,
-      );
-    } catch (e, st) {
-      appLogger.w('Could not load offline adjacent episodes', error: e, stackTrace: st);
-      return const AdjacentEpisodes.failed();
-    }
-  }
+  /// Offline media downloads are pruned in the lean Plex-only build.
+  AdjacentEpisodes _loadAdjacentEpisodesOffline(MediaItem _) => const AdjacentEpisodes.unavailable();
 
   void _commitAdjacentEpisodes(MediaItem targetMetadata, AdjacentEpisodes adjacentEpisodes, _PlaybackAttempt? attempt) {
     if (!mounted || _currentMetadata.globalKey != targetMetadata.globalKey || (attempt != null && !attempt.isCurrent)) {

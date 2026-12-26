@@ -1,6 +1,5 @@
 import '../connection/connection.dart';
 import '../models/plex/plex_home_user.dart';
-import '../services/jellyfin_mappers.dart';
 import 'profile.dart';
 import 'profile_connection.dart';
 
@@ -89,11 +88,6 @@ String? connectionAvatarUrl({
   required Map<String, List<PlexHomeUser>> plexHomeByConnectionId,
 }) {
   return switch (connection) {
-    JellyfinConnection(:final baseUrl, :final userId, :final primaryImageTag) => jellyfinUserImageUrl(
-      baseUrl: baseUrl,
-      userId: userId,
-      tag: primaryImageTag,
-    ),
     PlexAccountConnection() => _plexHomeUserThumb(plexHomeByConnectionId[connection.id], link.userIdentifier),
   };
 }

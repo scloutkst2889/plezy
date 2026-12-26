@@ -6,15 +6,10 @@ import 'package:provider/provider.dart';
 
 import '../i18n/app_locale_utils.dart';
 import '../i18n/strings.g.dart';
-import '../profiles/active_profile_provider.dart';
-import '../providers/companion_remote_provider.dart';
 import '../providers/discover_provider.dart';
-import '../providers/download_provider.dart';
 import '../providers/multi_server_provider.dart';
 import '../utils/platform_detector.dart';
 import 'device_performance.dart';
-import 'discord_rpc_service.dart';
-import 'companion_remote/companion_remote_host_controller.dart';
 import 'music/music_playback_service.dart';
 import 'settings_service.dart';
 import 'trackers/anilist/anilist_tracker.dart';
@@ -78,10 +73,6 @@ class SettingsMutationService {
       (_, settings, _) async => DevicePerformance.setOverrideSync(settings.read(SettingsService.visualEffects)),
       rebuildsRoot: true,
     ),
-    _SettingsEffect(
-      SettingsService.enableDiscordRPC,
-      (_, settings, _) => DiscordRPCService.instance.setEnabled(settings.read(SettingsService.enableDiscordRPC)),
-    ),
     _SettingsEffect(SettingsService.musicVolume, (context, settings, _) async {
       await context.read<MusicPlaybackService?>()?.setVolume(
         settings.read(SettingsService.musicVolume),
@@ -94,20 +85,11 @@ class SettingsMutationService {
           TraktTracker.instance.setWatchedSyncEnabled(settings.read(SettingsService.enableTraktWatchedSync)),
     ),
     for (final service in TrackerService.values) _scrobbleEffect(service),
-    _SettingsEffect(SettingsService.enableCompanionRemoteServer, _applyCompanionRemoteServer),
     // Home hubs are fetched in the chosen layout, so a switch only shows once
     // they are fetched again. The load runs in the background: the setting is
     // already saved, and the home screen shows its own loading state.
     _SettingsEffect(SettingsService.useGlobalHubs, (context, _, _) async {
       unawaited(context.read<DiscoverProvider?>()?.load());
-    }),
-    // The native downloader's global Wi-Fi policy overrides each task's own
-    // flag, so every change — tile, import, reset — must reach it, or queued
-    // and running downloads keep the old policy.
-    _SettingsEffect(SettingsService.downloadOnWifiOnly, (context, settings, _) async {
-      await context.read<DownloadProvider?>()?.applyDownloadOnWifiOnly(
-        settings.read(SettingsService.downloadOnWifiOnly),
-      );
     }),
   ];
 
@@ -138,25 +120,6 @@ class SettingsMutationService {
     checkCurrent?.call();
     if (context.mounted) {
       context.read<MultiServerProvider?>()?.serverManager.updatePlexLanguage(locale.plexLanguageCode);
-    }
-  }
-
-  static Future<void> _applyCompanionRemoteServer(
-    BuildContext context,
-    SettingsService settings,
-    void Function()? checkCurrent,
-  ) async {
-    final owner = context.read<CompanionRemoteProvider?>();
-    if (owner == null) return;
-    final enabled = settings.read(SettingsService.enableCompanionRemoteServer);
-    if (enabled && context.read<ActiveProfileProvider?>()?.active == null) return;
-    final applied = await applyCompanionRemoteServerSetting(context, enabled, checkCurrent: checkCurrent);
-    checkCurrent?.call();
-    if (!applied) {
-      throw SettingsEffectFailure(
-        SettingsService.enableCompanionRemoteServer,
-        enabled ? t.settings.companionRemoteServerStartFailed : t.settings.companionRemoteServerStopFailed,
-      );
     }
   }
 

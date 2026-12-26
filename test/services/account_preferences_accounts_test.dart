@@ -6,8 +6,6 @@ import 'package:plezy/profiles/profile.dart';
 import 'package:plezy/profiles/profile_connection.dart';
 import 'package:plezy/services/account_preferences_accounts.dart';
 
-import '../test_helpers/backend_client_fixtures.dart';
-
 void main() {
   final home = PlexHomeProfile(
     id: 'home',
@@ -23,11 +21,17 @@ void main() {
     accountLabel: 'Plex parent',
     createdAt: DateTime(2026),
   );
-  final borrowed = testJellyfinConnection();
+  final borrowed = PlexAccountConnection(
+    id: 'borrowed',
+    accountToken: 'borrowed-token',
+    clientIdentifier: 'borrowed-client',
+    accountLabel: 'Borrowed Plex',
+    createdAt: DateTime(2026),
+  );
   final borrowedRow = ProfileConnection(
     profileId: home.id,
     connectionId: borrowed.id,
-    userIdentifier: borrowed.userId,
+    userIdentifier: 'borrowed-user',
     isDefault: true,
   );
   final parentRow = ProfileConnection(
@@ -37,18 +41,17 @@ void main() {
     userToken: 'switched-token',
   );
 
-  test('a persisted borrowed default remains editable but Home authority is its exact parent', () {
+  test('Home authority is its exact parent and ignores foreign Plex connections', () {
     final resolution = resolveAccountPreferenceAccounts(
       profile: home,
       profileConnections: [borrowedRow, parentRow],
       connections: [borrowed, parent],
     );
-    expect(resolution.accounts.first.ref.connectionId, borrowed.id);
     expect(resolution.playbackRef, const AccountRef.plex(accountConnectionId: 'parent', homeUserUuid: 'home-user'));
-    expect(resolution.accounts.last.plexToken, 'switched-token');
+    expect(resolution.accounts.single.plexToken, 'switched-token');
   });
 
-  test('missing Home parent, row, principal or token never selects the borrowed default or owner', () {
+  test('missing Home parent, row, principal or token never selects another connection or owner', () {
     for (final (profile, rows, connections) in <(Profile, List<ProfileConnection>, List<Connection>)>[
       (home, [borrowedRow, parentRow], [borrowed]),
       (home, [borrowedRow], [borrowed, parent]),
@@ -64,7 +67,7 @@ void main() {
         connections: connections,
       );
       expect(resolution.playbackRef, isNull);
-      expect(resolution.accounts.map((account) => account.ref.connectionId), [borrowed.id]);
+      expect(resolution.accounts, isEmpty);
     }
   });
 
@@ -104,21 +107,30 @@ void main() {
       connections: [borrowed],
     );
     expect(resolution.playbackRef, isNull);
-    expect(resolution.accounts.single.ref.connectionId, borrowed.id);
+    expect(resolution.accounts.single.ref, const AccountRef.plex(accountConnectionId: 'borrowed'));
   });
 
-  test('two MediaBrowser users on one server retain separate designated identities', () {
+  test('two Plex accounts on a local profile retain separate designated identities', () {
     final local = Profile.local(id: 'local', displayName: 'Local', createdAt: DateTime(2026));
-    final other = testJellyfinConnection(userId: 'other-user');
+    final other = PlexAccountConnection(
+      id: 'other',
+      accountToken: 'other-token',
+      clientIdentifier: 'other-client',
+      accountLabel: 'Other Plex',
+      createdAt: DateTime(2026),
+    );
     final resolution = resolveAccountPreferenceAccounts(
       profile: local,
       profileConnections: [
         borrowedRow.copyWith(profileId: local.id, isDefault: false),
-        ProfileConnection(profileId: local.id, connectionId: other.id, userIdentifier: other.userId, isDefault: true),
+        ProfileConnection(profileId: local.id, connectionId: other.id, userIdentifier: 'other-user', isDefault: true),
       ],
       connections: [borrowed, other],
     );
-    expect(resolution.playbackRef?.connectionId, other.id);
-    expect(resolution.accounts.map((account) => account.ref.connectionId).toSet(), {borrowed.id, other.id});
+    expect(resolution.playbackRef, const AccountRef.plex(accountConnectionId: 'other'));
+    expect(resolution.accounts.map((account) => account.ref).toSet(), {
+      const AccountRef.plex(accountConnectionId: 'borrowed'),
+      const AccountRef.plex(accountConnectionId: 'other'),
+    });
   });
 }

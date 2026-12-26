@@ -9,7 +9,6 @@ import '../../connection/connection_registry.dart';
 import '../../i18n/strings.g.dart';
 import '../../mixins/controller_disposer_mixin.dart';
 import '../../models/plex/plex_home_user.dart';
-import '../../profiles/active_profile_binder.dart';
 import '../../profiles/active_profile_provider.dart';
 import '../../profiles/plex_home_service.dart';
 import '../../profiles/profile.dart';
@@ -28,7 +27,6 @@ import '../../widgets/focused_scroll_scaffold.dart';
 import '../../widgets/settings_section.dart';
 import '../../utils/dialogs.dart';
 import '../settings/add_connection_screen.dart';
-import '../settings/edit_jellyfin_connection_screen.dart';
 import 'pin_entry_dialog.dart';
 import 'pin_status_row.dart';
 import 'profile_teardown.dart';
@@ -164,18 +162,6 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> with Controll
     final endedOwner = scope.active.activeId == _profile.id ? _profile.id : null;
 
     await withEndedProfileSession(scope, endedOwner, () async {
-      // Release downloads only for servers the profile actually loses — the
-      // same server can stay reachable through another connection (a second
-      // Plex account sharing the server, another Jellyfin user).
-      final retainedServerIds = await _retainedServerIds(
-        excludingConnectionId: conn.id,
-        profileConnections: scope.profileConnections,
-        connections: scope.connections,
-      );
-      await scope.downloads.releaseDownloadsForProfileServers(
-        _profile.id,
-        _serverIdsForConnection(conn).difference(retainedServerIds),
-      );
       await scope.cleanup.removeProfileConnection(profileId: _profile.id, connection: conn);
       await scope.hiddenLibraries?.refresh();
       // Deliberately not `resumeFreshSystemShelf`: a rebind failure on the
@@ -189,52 +175,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> with Controll
     });
   }
 
-  /// Server ids the profile keeps after removing [excludingConnectionId]:
-  /// its other join rows plus, for Plex Home profiles, the implicit parent
-  /// account. Raw ids, matching the download keys this is differenced
-  /// against; `_serverIdsForProfile` in profile_connection_cleanup.dart is
-  /// ServerId-typed and ignores the parent, so the two are not the same
-  /// projection.
-  Future<Set<String>> _retainedServerIds({
-    required String excludingConnectionId,
-    required ProfileConnectionRegistry profileConnections,
-    required ConnectionRegistry connections,
-  }) async {
-    final rows = await profileConnections.listForProfile(_profile.id);
-    final byId = {for (final c in await connections.list()) c.id: c};
-    final retained = <String>{};
-    for (final row in rows) {
-      if (row.connectionId == excludingConnectionId) continue;
-      final other = byId[row.connectionId];
-      if (other != null) retained.addAll(_serverIdsForConnection(other));
-    }
-    final parentId = _profile.isPlexHome ? _profile.parentConnectionId : null;
-    if (parentId != null && parentId != excludingConnectionId) {
-      final parent = byId[parentId];
-      if (parent != null) retained.addAll(_serverIdsForConnection(parent));
-    }
-    return retained;
-  }
-
-  Future<void> _editConnection(Connection conn) async {
-    if (conn is! JellyfinConnection) return;
-    final changed = await Navigator.of(
-      context,
-    ).push<bool>(MaterialPageRoute(builder: (_) => EditJellyfinConnectionScreen(connection: conn)));
-    if (changed != true || !mounted) return;
-    setState(() {});
-    unawaited(context.read<ActiveProfileBinder>().rebindIfActive(_profile.id));
-  }
-
-  // Raw machine ids rather than the ServerId-typed twin in
-  // profile_connection_cleanup.dart: these are differenced against retained
-  // ids and matched to download global keys, which carry the unparsed id.
-  Set<String> _serverIdsForConnection(Connection conn) {
-    return switch (conn) {
-      PlexAccountConnection(:final servers) => servers.map((s) => s.clientIdentifier).toSet(),
-      JellyfinConnection(:final serverMachineId) => {serverMachineId},
-    };
-  }
+  Future<void> _editConnection(Connection _) async {}
 
   /// Sign out of this virtual profile's parent Plex account. The profile
   /// ceases to exist with the account, so pop the detail screen — unless
@@ -487,7 +428,6 @@ class _ConnectionsListState extends State<_ConnectionsList> {
                             },
                             itemBuilder: (_) => [
                               if (!pc.isDefault) AppMenuItem(value: 'default', label: t.profiles.makeDefault),
-                              if (conn is JellyfinConnection) AppMenuItem(value: 'edit', label: t.common.edit),
                               AppMenuItem(value: 'remove', label: t.profiles.removeConnection),
                             ],
                           ),

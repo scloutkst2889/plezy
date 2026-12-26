@@ -1,10 +1,8 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:plezy/widgets/app_icon.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -18,30 +16,22 @@ import '../../mixins/mounted_set_state_mixin.dart';
 import '../../mixins/refreshable.dart';
 import '../../providers/account_preferences_controller.dart';
 import '../../providers/hidden_libraries_provider.dart';
-import '../../providers/download_provider.dart';
 import '../../providers/libraries_provider.dart';
+import '../../providers/multi_server_provider.dart';
+import '../dashboard/plex_server_dashboard_screen.dart';
 import '../../services/donation_service.dart';
-import '../../services/download_storage_service.dart';
-import '../../services/file_picker_service.dart';
-import '../../services/saf_storage_service.dart';
 import '../../services/settings_export_service.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/seerr_account_provider.dart';
 import '../../services/account_preferences_accounts.dart';
 import '../../services/keyboard_shortcuts_service.dart';
-import '../../services/background_work_diagnostics_service.dart';
 import '../../services/settings_service.dart' as settings;
 import '../../services/settings_mutation_service.dart';
-import '../../services/supporter/supporter_mode.dart';
-import '../../widgets/background_download_warning_banner.dart';
-import '../../services/update_service.dart';
 import '../../utils/dialogs.dart';
 import '../../utils/snackbar_helper.dart';
 import '../../utils/platform_detector.dart';
-import '../../utils/update_dialog.dart';
 import '../../widgets/desktop_app_bar.dart';
 import '../../widgets/dialog_action_button.dart';
-import '../../widgets/focusable_list_tile.dart';
 import '../../widgets/library_management_sheet.dart';
 import '../../widgets/overlay_sheet.dart';
 import '../../widgets/setting_tile.dart';
@@ -62,74 +52,51 @@ import 'playback_settings_screen.dart';
 import '../profile/profile_switch_screen.dart';
 import 'services_settings_screen.dart';
 import 'settings_utils.dart';
-import 'supporter_settings_tile.dart';
 import 'tracker_service_info.dart';
-import '../../widgets/loading_indicator_box.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
-    this.downloadDirectoryWritableChecker,
     this.settingsExporter,
     this.settingsImporter,
-    this.backgroundWorkDiagnosticsService,
   });
-
-  @visibleForTesting
-  final Future<bool> Function(Directory directory)? downloadDirectoryWritableChecker;
 
   @visibleForTesting
   final Future<String?> Function()? settingsExporter;
 
   @visibleForTesting
   final Future<ImportResult?> Function()? settingsImporter;
-  @visibleForTesting
-  final BackgroundWorkDiagnosticsService? backgroundWorkDiagnosticsService;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
 class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, MountedSetStateMixin {
-  BackgroundWorkDiagnosticsService get _backgroundWorkDiagnostics =>
-      widget.backgroundWorkDiagnosticsService ?? BackgroundWorkDiagnosticsService.instance;
   late final FocusMemoryTracker _focusTracker;
 
   // Focus tracking keys
   static const _kDonate = 'donate';
-  static const _kSupporter = 'supporter';
   static const _kGeneral = 'general';
   static const _kAppearance = 'appearance';
   static const _kPlayback = 'playback';
   static const _kManageLibraries = 'manage_libraries';
   static const _kServices = 'services';
-  static const _kDownloadLocation = 'download_location';
-  static const _kDownloadOnWifiOnly = 'download_on_wifi_only';
-  static const _kAutoRemoveWatchedDownloads = 'auto_remove_watched_downloads';
-  static const _kBackgroundDownloads = 'background_downloads';
   static const _kVideoPlayerControls = 'video_player_controls';
   static const _kVideoPlayerNavigation = 'video_player_navigation';
-  static const _kCompanionRemoteServer = 'companion_remote_server';
-  static const _kCrashReporting = 'crash_reporting';
   static const _kDebugLogging = 'debug_logging';
   static const _kAutoHidePerformanceOverlay = 'auto_hide_performance_overlay';
   static const _kViewLogs = 'view_logs';
   static const _kClearImageCache = 'clear_image_cache';
   static const _kResetSettings = 'reset_settings';
-  static const _kCheckForUpdates = 'check_for_updates';
-  static const _kAutoCheckUpdatesOnStartup = 'auto_check_updates_on_startup';
   static const _kAbout = 'about';
   static const _kWatchTogetherRelay = 'watch_together_relay';
   static const _kExportSettings = 'export_settings';
   static const _kImportSettings = 'import_settings';
   static const _kAccountPreferences = 'account_preferences';
+  static const _kServerDashboard = 'server_dashboard';
 
   KeyboardShortcutsService? _keyboardService;
   late final bool _keyboardShortcutsSupported = KeyboardShortcutsService.isPlatformSupported();
-
-  // Update checking state
-  bool _isCheckingForUpdate = false;
-  Map<String, dynamic>? _updateInfo;
 
   @override
   void initState() {
@@ -155,13 +122,8 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
     }
   }
 
-  /// Focus key of the first tile: Supporter in purchasable builds, the
-  /// Liberapay link in donation builds (never both), else General.
-  static String get _topTileKey => supporterBuildMode == SupporterMode.iap
-      ? _kSupporter
-      : DonationService.isEnabled
-      ? _kDonate
-      : _kGeneral;
+  /// Focus key of the first tile: Liberapay link in donation builds, else General.
+  static String get _topTileKey => DonationService.isEnabled ? _kDonate : _kGeneral;
 
   void _navigateToSidebar() {
     MainScreenFocusScope.focusSidebarOf(context);
@@ -213,9 +175,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
                   const SizedBox(height: 8),
                   SettingsGroup(
                     children: [
-                      if (supporterBuildMode == SupporterMode.iap)
-                        SupporterSettingsTile(focusNode: _focusTracker.get(_kSupporter))
-                      else if (DonationService.isEnabled)
+                      if (DonationService.isEnabled)
                         _buildDonateTile(),
                       _buildGeneralTile(),
                       _buildAppearanceTile(),
@@ -227,14 +187,10 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
 
                   _buildConnectionsSection(sheetContext),
 
-                  if (!PlatformDetector.isAppleTV()) _buildDownloadsSection(),
-
-                  if (_keyboardShortcutsSupported || PlatformDetector.shouldActAsRemoteHost(sheetContext))
+                  if (_keyboardShortcutsSupported)
                     _buildControlsSection(sheetContext),
 
                   _buildAdvancedSection(),
-
-                  if (UpdateService.isUpdateCheckAvailable) ...[_buildUpdateSection()],
 
                   // Hidden on Android TV / tvOS (no document picker); desktop in
                   // force-TV mode keeps it — FilePickerService works there.
@@ -373,6 +329,14 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
         _buildProfilesTile(context),
         if (context.select<AccountPreferencesController, bool>((c) => c.accounts.isNotEmpty))
           _buildAccountPreferencesTile(context),
+        if (context.select<MultiServerProvider, bool>((p) => p.hasOwnedOnlinePlexServers))
+          SettingNavigationTile(
+            focusNode: _focusTracker.get(_kServerDashboard),
+            icon: Symbols.monitoring_rounded,
+            title: 'Plex Server Dashboard & Settings',
+            subtitle: 'Live streams, CPU/RAM/bandwidth telemetry, library maintenance & /:/prefs',
+            destinationBuilder: (_) => const PlexServerDashboardScreen(standalone: true),
+          ),
       ],
     );
   }
@@ -418,96 +382,6 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
     );
   }
 
-  Widget _buildDownloadsSection() {
-    final storageService = DownloadStorageService.instance;
-    final isCustom = storageService.isUsingCustomPath();
-
-    return SettingsGroup(
-      title: t.settings.downloads,
-      children: [
-        if (!Platform.isIOS)
-          FutureBuilder<String>(
-            future: storageService.getCurrentDownloadPathDisplay(),
-            builder: (context, snapshot) {
-              final currentPath = snapshot.data ?? '...';
-              return FocusableListTile(
-                focusNode: _focusTracker.get(_kDownloadLocation),
-                leading: const AppIcon(Symbols.folder_rounded, fill: 1),
-                title: Text(isCustom ? t.settings.downloadLocationCustom : t.settings.downloadLocationDefault),
-                subtitle: Text(currentPath, maxLines: 2, overflow: .ellipsis),
-                trailing: const AppIcon(Symbols.chevron_right_rounded, fill: 1),
-                onTap: () => _showDownloadLocationDialog(),
-              );
-            },
-          ),
-        SettingSwitchTile(
-          focusNode: _focusTracker.get(_kDownloadOnWifiOnly),
-          pref: settings.SettingsService.downloadOnWifiOnly,
-          icon: Symbols.wifi_rounded,
-          title: t.settings.downloadOnWifiOnly,
-          subtitle: t.settings.downloadOnWifiOnlyDescription,
-        ),
-        SettingSwitchTile(
-          focusNode: _focusTracker.get(_kAutoRemoveWatchedDownloads),
-          pref: settings.SettingsService.autoRemoveWatchedDownloads,
-          icon: Symbols.delete_sweep_rounded,
-          title: t.settings.autoRemoveWatchedDownloads,
-          subtitle: t.settings.autoRemoveWatchedDownloadsDescription,
-        ),
-        if (_backgroundWorkDiagnostics.isSupported) _buildBackgroundDownloadsTile(),
-        // TODO: "Remove orphaned downloads" toggle (#1413) goes here, next to
-        // autoRemoveWatchedDownloads.
-      ],
-    );
-  }
-
-  /// Standing answer to "why do my downloads stop when I leave the app" — also
-  /// what support can ask a user to read out without needing a log upload.
-  Widget _buildBackgroundDownloadsTile() {
-    final diagnostics = _backgroundWorkDiagnostics;
-    return ListenableBuilder(
-      listenable: diagnostics,
-      builder: (context, _) {
-        final status = diagnostics.status;
-        final scheme = Theme.of(context).colorScheme;
-        final (icon, color, summary) = switch (status) {
-          _ when !status.probed => (Symbols.help_rounded, null, t.downloads.backgroundWarning.statusUnknown),
-          _ when status.isBlocked => (
-            Symbols.battery_alert_rounded,
-            scheme.error,
-            t.downloads.backgroundWarning.statusBlocked,
-          ),
-          _ when !status.isHealthy => (
-            Symbols.info_rounded,
-            scheme.tertiary,
-            t.downloads.backgroundWarning.statusDegraded,
-          ),
-          _ => (Symbols.check_circle_rounded, null, t.downloads.backgroundWarning.statusOk),
-        };
-        return FocusableListTile(
-          focusNode: _focusTracker.get(_kBackgroundDownloads),
-          leading: AppIcon(icon, fill: 1, color: color),
-          title: Text(t.downloads.backgroundWarning.statusTile),
-          subtitle: Text(summary),
-          trailing: const AppIcon(Symbols.chevron_right_rounded, fill: 1),
-          onTap: () async {
-            await diagnostics.refresh();
-            if (!context.mounted) return;
-            if (diagnostics.status.isHealthy) {
-              showAppSnackBar(context, t.downloads.backgroundWarning.statusOk);
-              return;
-            }
-            await showBackgroundDownloadWarningDialog(context, service: diagnostics);
-          },
-        );
-      },
-    );
-  }
-
-  /// Input devices: keyboard shortcuts on platforms with a physical keyboard,
-  /// and the companion-remote host on surfaces that can be controlled from a
-  /// phone. Either half may be absent; the caller skips the section when both
-  /// are.
   Widget _buildControlsSection(BuildContext context) {
     final children = <Widget>[
       if (_keyboardService != null) ...[
@@ -531,17 +405,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           subtitle: t.settings.videoPlayerNavigationDescription,
         ),
       ],
-      if (PlatformDetector.shouldActAsRemoteHost(context))
-        SettingSwitchTile(
-          focusNode: _focusTracker.get(_kCompanionRemoteServer),
-          pref: settings.SettingsService.enableCompanionRemoteServer,
-          icon: Symbols.phone_android_rounded,
-          title: t.settings.companionRemoteServer,
-          subtitle: t.settings.companionRemoteServerDescription,
-        ),
     ];
-    // Keyboard platforms render nothing until the shortcuts service loads; an
-    // empty SettingsGroup would paint a bare section title.
     if (children.isEmpty) return const SizedBox.shrink();
     return SettingsGroup(title: t.settings.controls, children: children);
   }
@@ -556,13 +420,6 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           title: t.settings.watchTogetherRelay,
           subtitle: t.settings.watchTogetherRelayDescription,
           onTap: () => _showRelayUrlDialog(),
-        ),
-        SettingSwitchTile(
-          focusNode: _focusTracker.get(_kCrashReporting),
-          pref: settings.SettingsService.crashReporting,
-          icon: Symbols.monitoring_rounded,
-          title: t.settings.crashReporting,
-          subtitle: t.settings.crashReportingDescription,
         ),
         SettingSwitchTile(
           focusNode: _focusTracker.get(_kDebugLogging),
@@ -599,15 +456,6 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           subtitle: t.settings.resetSettingsDescription,
           onTap: () => _showResetSettingsDialog(),
         ),
-        if (kDebugMode)
-          SettingNavigationTile(
-            icon: Symbols.error_rounded,
-            title: 'Test Sentry',
-            subtitle: 'Send a test error',
-            onTap: () {
-              throw Exception("Example exception");
-            },
-          ),
         if (kDebugMode)
           SettingNavigationTile(
             icon: Symbols.timer_rounded,
@@ -647,168 +495,6 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
     );
   }
 
-  Widget _buildAutoCheckUpdatesOnStartupTile() => SettingSwitchTile(
-    focusNode: _focusTracker.get(_kAutoCheckUpdatesOnStartup),
-    pref: settings.SettingsService.autoCheckUpdatesOnStartup,
-    icon: Symbols.notifications_active_rounded,
-    title: t.settings.autoCheckUpdatesOnStartup,
-    subtitle: t.settings.autoCheckUpdatesOnStartupDescription,
-  );
-
-  Widget _buildUpdateSection() {
-    if (UpdateService.useNativeUpdater) {
-      return SettingsGroup(
-        title: t.settings.updates,
-        children: [
-          SettingNavigationTile(
-            focusNode: _focusTracker.get(_kCheckForUpdates),
-            icon: Symbols.system_update_rounded,
-            title: t.settings.checkForUpdates,
-            onTap: () => UpdateService.checkForUpdatesNative(inBackground: false),
-          ),
-          _buildAutoCheckUpdatesOnStartupTile(),
-        ],
-      );
-    }
-
-    final hasUpdate = _updateInfo != null && _updateInfo!['hasUpdate'] == true;
-
-    return SettingsGroup(
-      title: t.settings.updates,
-      children: [
-        FocusableListTile(
-          focusNode: _focusTracker.get(_kCheckForUpdates),
-          leading: AppIcon(
-            hasUpdate ? Symbols.system_update_rounded : Symbols.check_circle_rounded,
-            fill: 1,
-            color: hasUpdate ? Colors.orange : null,
-          ),
-          title: Text(hasUpdate ? t.settings.updateAvailable : t.settings.checkForUpdates),
-          subtitle: hasUpdate ? Text(t.update.versionAvailable(version: _updateInfo!['latestVersion'])) : null,
-          trailing: _isCheckingForUpdate
-              ? const LoadingIndicatorBox(size: 24)
-              : const AppIcon(Symbols.chevron_right_rounded, fill: 1),
-          onTap: _isCheckingForUpdate
-              ? null
-              : () {
-                  if (hasUpdate) {
-                    _showUpdateDialog();
-                  } else {
-                    _checkForUpdates();
-                  }
-                },
-        ),
-        _buildAutoCheckUpdatesOnStartupTile(),
-      ],
-    );
-  }
-
-  Future<void> _showDownloadLocationDialog() async {
-    final storageService = DownloadStorageService.instance;
-    final isCustom = storageService.isUsingCustomPath();
-
-    await showScopedDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(t.settings.downloads),
-        content: Column(
-          mainAxisSize: .min,
-          crossAxisAlignment: .start,
-          children: [
-            Text(t.settings.downloadLocationDescription),
-            const SizedBox(height: 16),
-            FutureBuilder<String>(
-              future: storageService.getCurrentDownloadPathDisplay(),
-              builder: (context, snapshot) {
-                return Text(
-                  t.settings.currentPath(path: snapshot.data ?? '...'),
-                  style: Theme.of(context).textTheme.bodySmall,
-                );
-              },
-            ),
-          ],
-        ),
-        actions: [
-          if (isCustom)
-            DialogActionButton(
-              onPressed: () async {
-                // Run the async work first, then pop — popping first leaves
-                // setState inside _resetDownloadLocation racing against the
-                // already-dismissed dialog (and any re-opened instance).
-                await _resetDownloadLocation();
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
-              },
-              label: t.settings.resetToDefault,
-            ),
-          DialogActionButton(onPressed: () => Navigator.pop(dialogContext), label: t.common.cancel),
-          DialogActionButton(
-            onPressed: () async {
-              final changed = await _selectDownloadLocation();
-              if (changed && dialogContext.mounted) Navigator.pop(dialogContext);
-            },
-            label: t.settings.selectFolder,
-            isPrimary: true,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<bool> _selectDownloadLocation() async {
-    final changed = await guardSettingsOperation<bool, DownloadStorageException>(
-      context,
-      operation: 'Download directory selection',
-      body: () async {
-        String? selectedPath;
-        String pathType = 'file';
-
-        if (Platform.isAndroid) {
-          final safStorage = SafStorageService.instance;
-          if (!safStorage.supportsDirectoryPicker) {
-            showErrorSnackBar(context, t.settings.downloadLocationPickerUnavailable);
-            return false;
-          }
-          selectedPath = await safStorage.pickDirectory();
-          if (!mounted) return false;
-          if (selectedPath != null) pathType = 'saf';
-        } else {
-          selectedPath = await FilePickerService.instance.getDirectoryPath(dialogTitle: t.settings.selectFolder);
-          if (!mounted) return false;
-        }
-        if (selectedPath == null) return false;
-
-        final writableChecker = widget.downloadDirectoryWritableChecker;
-        if (pathType == 'file' && writableChecker != null) {
-          final isWritable = await writableChecker(Directory(selectedPath));
-          if (!mounted) return false;
-          if (!isWritable) {
-            showErrorSnackBar(context, t.settings.downloadLocationInvalid);
-            return false;
-          }
-        }
-
-        await context.read<DownloadProvider>().setDownloadLocation(path: selectedPath, pathType: pathType);
-        if (!mounted) return false;
-
-        // ignore: no-empty-block - setState triggers rebuild to reflect new download path
-        setState(() {});
-        showSuccessSnackBar(context, t.settings.downloadLocationChanged);
-        return true;
-      },
-    );
-    return changed ?? false;
-  }
-
-  Future<void> _resetDownloadLocation() async {
-    await context.read<DownloadProvider>().resetDownloadLocation();
-
-    if (mounted) {
-      // ignore: no-empty-block - setState triggers rebuild to reflect reset path
-      setState(() {});
-      showAppSnackBar(context, t.settings.downloadLocationReset);
-    }
-  }
-
   Future<void> _showRelayUrlDialog() async {
     await showScopedDialog<void>(
       context: context,
@@ -838,7 +524,6 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
     );
     if (!mounted || !confirmed) return;
     final previousRootConfiguration = SettingsMutationService.captureRootConfiguration();
-    await context.read<DownloadProvider>().resetDownloadLocation();
     await _settingsService.resetAllSettings();
     if (!mounted) return;
     final failures = await const SettingsMutationService().applyStoredEffects(
@@ -917,38 +602,6 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           if (mounted) showErrorSnackBar(context, t.settings.importSettingsInvalidFile);
         }
       },
-    );
-  }
-
-  Future<void> _checkForUpdates() async {
-    setState(() => _isCheckingForUpdate = true);
-
-    try {
-      final updateInfo = await UpdateService.checkForUpdates();
-
-      if (mounted) {
-        setState(() {
-          _updateInfo = updateInfo;
-          _isCheckingForUpdate = false;
-        });
-
-        if (updateInfo == null || updateInfo['hasUpdate'] != true) {
-          showAppSnackBar(context, t.update.latestVersion);
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isCheckingForUpdate = false);
-        showErrorSnackBar(context, t.update.checkFailed);
-      }
-    }
-  }
-
-  void _showUpdateDialog() {
-    final updateInfo = _updateInfo;
-    if (updateInfo == null) return;
-    unawaited(
-      showUpdateAvailableDialog(context, updateInfo, title: t.settings.updateAvailable, dismissLabel: t.common.close),
     );
   }
 }

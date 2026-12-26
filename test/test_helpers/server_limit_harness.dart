@@ -17,12 +17,10 @@ import 'package:plezy/media/server_capabilities.dart';
 import 'package:plezy/models/transcode_quality_preset.dart';
 import 'package:plezy/mpv/player/player_base.dart';
 import 'package:plezy/providers/account_preferences_controller.dart';
-import 'package:plezy/providers/companion_remote_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/providers/shader_provider.dart';
 import 'package:plezy/screens/video_player_screen.dart';
-import 'package:plezy/services/download_storage_service.dart';
 import 'package:plezy/services/music/music_playback_service.dart';
 import 'package:plezy/services/offline_watch_sync_service.dart';
 import 'package:plezy/services/playback_coordinator.dart';
@@ -66,14 +64,11 @@ class ServerLimitHarness {
     _previousPathProvider = PathProviderPlatform.instance;
     PathProviderPlatform.instance = FakePathProvider(_tmpRoot);
     await installHdrStartupHarness();
-    DownloadStorageService.resetForTesting();
-    await DownloadStorageService.instance.initialize(SettingsService.instance);
     db = AppDatabase.forTesting(NativeDatabase.memory());
   }
 
   Future<void> tearDown() async {
     await db.close();
-    DownloadStorageService.resetForTesting();
     SettingsService.resetForTesting();
     PathProviderPlatform.instance = _previousPathProvider;
     if (await _tmpRoot.exists()) await _tmpRoot.delete(recursive: true);
@@ -176,7 +171,6 @@ Future<void> runServerLimitPlayer(
             ChangeNotifierProvider<MultiServerProvider>.value(value: multi.provider),
             ChangeNotifierProvider<OfflineWatchSyncService>.value(value: offlineWatch),
             ChangeNotifierProvider<AccountPreferencesController>.value(value: accountPreferences),
-            ChangeNotifierProvider(create: (_) => CompanionRemoteProvider()),
             ChangeNotifierProvider(create: (_) => WatchTogetherProvider()),
             ChangeNotifierProvider(create: (_) => ShaderProvider()),
             ChangeNotifierProvider<MusicPlaybackService>(create: (_) => StubMusicPlaybackService()),

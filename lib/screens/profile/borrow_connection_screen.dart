@@ -252,8 +252,6 @@ class _BorrowConnectionScreenState extends State<BorrowConnectionScreen> {
       switch (cand.connection) {
         case PlexAccountConnection():
           await _borrowPlex(cand);
-        case JellyfinConnection():
-          await _borrowJellyfin(cand);
       }
     } catch (e, st) {
       // Without this, a throw from the verify/borrow steps (network, DB)
@@ -341,21 +339,6 @@ class _BorrowConnectionScreenState extends State<BorrowConnectionScreen> {
       }
       return;
     }
-    _finishBorrow();
-  }
-
-  Future<void> _borrowJellyfin(_BorrowCandidate cand) async {
-    final jelly = cand.connection as JellyfinConnection;
-    final pcRegistry = context.read<ProfileConnectionRegistry>();
-    await pcRegistry.upsert(
-      ProfileConnection(
-        profileId: widget.targetProfile.id,
-        connectionId: jelly.id,
-        userToken: cand.pc.hasToken ? cand.pc.userToken : jelly.accessToken,
-        userIdentifier: cand.pc.userIdentifier.isNotEmpty ? cand.pc.userIdentifier : jelly.userId,
-        tokenAcquiredAt: DateTime.now(),
-      ),
-    );
     _finishBorrow();
   }
 

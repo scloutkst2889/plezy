@@ -7,13 +7,11 @@ import 'package:uuid/uuid.dart';
 
 import '../media/chapter_marker_classifier.dart';
 import '../media/artist_discography.dart';
-import '../media/download_resolution.dart';
 import '../media/episode_collection.dart';
 import '../media/library_filter_result.dart';
 import '../media/library_genre.dart';
 import '../media/library_first_character.dart';
 import '../media/library_query.dart';
-import '../media/live_tv_support.dart';
 import '../media/lyrics.dart';
 import '../media/media_backend.dart';
 import '../media/media_hub.dart';
@@ -30,22 +28,13 @@ import '../media/library_change_event.dart';
 import 'library_events/plex_library_event_socket.dart';
 import '../utils/external_ids.dart';
 import 'bif_thumbnail_service.dart';
-import 'file_info_parser.dart';
-import 'download_artwork_helpers.dart';
 import 'settings_service.dart';
 import 'library_query_translator.dart';
 import 'scrub_preview_source.dart';
 import '../utils/media_server_http_client.dart';
-import '../utils/url_utils.dart';
 import '../exceptions/media_server_exceptions.dart';
-import '../models/livetv_capture_buffer.dart';
-import '../models/livetv_channel.dart';
-import '../models/livetv_dvr.dart';
-import '../models/livetv_hub_result.dart';
-import '../models/livetv_program.dart';
-import '../models/media_grab_operation.dart';
-import '../models/media_subscription.dart';
 import '../models/plex/plex_activity.dart';
+import '../models/plex/plex_server_dashboard_models.dart';
 import '../models/plex/plex_config.dart';
 import '../models/plex/plex_metadata_preferences.dart';
 import '../models/plex/play_queue_response.dart';
@@ -86,11 +75,11 @@ import 'subtitle_preference.dart';
 import 'track_selection_service.dart';
 import 'video_decode_capabilities.dart';
 
-part 'plex_client/parts/live_tv.dart';
 part 'plex_client/parts/playlists.dart';
 part 'plex_client/parts/collections.dart';
 part 'plex_client/parts/play_queues.dart';
 part 'plex_client/parts/metadata_edit.dart';
+part 'plex_client/parts/server_admin.dart';
 
 const _plexVideoTranscodeBaseEndpoint = '/video/:/transcode/universal';
 const _plexVideoHlsStartEndpoint = '$_plexVideoTranscodeBaseEndpoint/start.m3u8';
@@ -129,23 +118,6 @@ String _plexHlsVodVideoTranscodeTarget() =>
 const _plexHlsVodTsVideoTranscodeTarget =
     'add-transcode-target(type=videoProfile&context=streaming'
     '&protocol=hls&container=mpegts&videoCodec=h264'
-    '&audioCodec=aac%2Cac3%2Ceac3%2Cmp3)';
-
-/// Live TV target for Original quality: MPEG-TS with the broadcast codecs.
-/// Those sessions are copy-dominant (TS→TS remux — hevc/mpeg2video here are
-/// copy targets, and HEVC *copy* into TS is verified clean), so this
-/// deliberately does not follow the VOD target to fMP4, and keeps H.264 ahead
-/// of HEVC rather than the ranked order. Residual risk accepted: a Plex Pass
-/// server electing to HEVC-*encode* an Original live channel would hit the
-/// same TS bug. A capped live preset also asks for `directStream=1` but
-/// carries a bitrate ceiling the server may have to encode down to, so it
-/// uses [_plexHlsVodTsVideoTranscodeTarget] instead, where HEVC is not on the
-/// encode menu. HEVC drops out when the device does not accept it, so a
-/// channel broadcast in HEVC is then encoded to H.264.
-String _plexHlsLiveVideoTranscodeTarget() =>
-    'add-transcode-target(type=videoProfile&context=streaming'
-    '&protocol=hls&container=mpegts'
-    '&videoCodec=h264${VideoDecodeCapabilities.accepts(RankedVideoCodec.hevc) ? '%2Chevc' : ''}%2Cmpeg2video'
     '&audioCodec=aac%2Cac3%2Ceac3%2Cmp3)';
 
 const _plexHlsSubtitleTranscodeTarget =
@@ -358,6 +330,7 @@ mixin _PlexClientInternals on MediaServerCacheMixin {
     // ignore: unused_element_parameter
     Duration? timeout,
     AbortController? abort,
+    // ignore: unused_element_parameter
     bool allowEndpointFailover = true,
   });
 
@@ -397,11 +370,11 @@ class PlexClient
     with
         MediaServerCacheMixin,
         _PlexClientInternals,
-        _PlexLiveTvClientMethods,
         _PlexPlaylistMethods,
         _PlexCollectionMethods,
         _PlexPlayQueueMethods,
-        _PlexMetadataEditMethods
+        _PlexMetadataEditMethods,
+        _PlexServerAdminMethods
     implements MediaServerClient, ScopedMediaServerClient, GracefullyCloseable, MediaDeletionPermissionClient {
   @override
   PlexConfig config;
@@ -425,7 +398,6 @@ class PlexClient
   /// [PlexAccountConnection.id] of the plex.tv account this client is bound
   /// under, set by the owning [MultiServerManager]. Scopes the account-level
   /// Live TV favorites store ([favoriteStoreKey]).
-  @override
   String? plexAccountId;
 
   /// plex.tv token of the [plexAccountId] account, set alongside it.
@@ -488,9 +460,6 @@ class PlexClient
   /// Dedicated Continue Watching hub endpoint advertised by /media/providers.
   String? _providerContinueWatchingHubKey;
 
-  /// EPG providers parsed from /media/providers
-  @override
-  List<PlexEpgProvider> _providerEpg = const [];
   int _profileUpdateGeneration = 0;
 
   /// Server-level preferences fetched from /:/prefs
@@ -611,7 +580,6 @@ class PlexClient
       onAllEndpointsExhausted: onAllEndpointsExhausted,
     );
     client._providerLibraries = const [];
-    client._providerEpg = epgProviders;
     client._providerHomeHubKey = homeHubKey;
     client._providerPromotedHubKey = promotedHubKey;
     client._providerContinueWatchingHubKey = continueWatchingHubKey;
@@ -769,11 +737,10 @@ class PlexClient
 
   void _commitMediaProviders(_PlexMediaProviderState providers) {
     _providerLibraries = providers.libraries;
-    _providerEpg = providers.epg;
     _providerHomeHubKey = providers.homeHubKey;
     _providerPromotedHubKey = providers.promotedHubKey;
     _providerContinueWatchingHubKey = providers.continueWatchingHubKey;
-    appLogger.d('Media providers: ${providers.libraries.length} libraries, ${providers.epg.length} EPG provider(s)');
+    appLogger.d('Media providers: ${providers.libraries.length} libraries');
   }
 
   Future<void> _initMediaProviders() async {
@@ -915,9 +882,6 @@ class PlexClient
       librarySectionTitle: librarySectionTitle,
     );
   }
-
-  @override
-  PlexMetadataDto _createTaggedMetadata(Map<String, dynamic> json) => _tagMetadata(PlexMetadataDto.fromJson(json));
 
   @override
   PlexMetadataDto _createTaggedMetadataWithLibrary(
@@ -2820,37 +2784,6 @@ class PlexClient
   /// forwarder stays for callers that already had a `PlexClient.` reference;
   /// remove it once they migrate.
   static String generateSessionIdentifier() => session_id.generateSessionIdentifier();
-
-  /// Coerce String values to num for fields that json_serializable expects as num.
-  /// Plex tune responses use XML-to-JSON conversion where all values are strings.
-  static void _coerceNumericFields(Map<String, dynamic> json) {
-    const numericKeys = [
-      'duration',
-      'year',
-      'addedAt',
-      'updatedAt',
-      'lastViewedAt',
-      'parentIndex',
-      'index',
-      'viewOffset',
-      'viewCount',
-      'leafCount',
-      'viewedLeafCount',
-      'childCount',
-      'rating',
-      'audienceRating',
-      'userRating',
-      'ratingCount',
-      'skipCount',
-      'lastRatedAt',
-    ];
-    for (final key in numericKeys) {
-      final val = json[key];
-      if (val is String) {
-        json[key] = num.tryParse(val);
-      }
-    }
-  }
 
   /// Checks whether the server has video transcoding enabled.
   ///
@@ -5114,80 +5047,8 @@ class PlexClient
     );
   }
 
-  @override
-  Future<DownloadResolution> resolveDownload(MediaItem item, {int mediaIndex = 0, String? mediaSourceId}) async {
-    final playbackData = await getVideoPlaybackData(
-      item.id,
-      mediaIndex: mediaIndex,
-      selectedMediaSourceId: mediaSourceId,
-    );
-    final mediaInfo = playbackData.mediaInfo;
-    final requestedSourceId = mediaSourceId?.trim();
-    if (requestedSourceId != null && requestedSourceId.isNotEmpty && mediaInfo?.mediaSourceId != requestedSourceId) {
-      throw StateError('Requested Plex download source is no longer available');
-    }
-    // A stacked version downloads every file; one that is gone leaves the
-    // copy unplayable past it, so the download fails instead of finishing
-    // short.
-    final timeline = mediaInfo?.partTimeline;
-    if (timeline != null && timeline.currentIndex != 0) {
-      throw StateError('Part 1 of the Plex download source is unavailable');
-    }
-    final additionalParts = <DownloadPartResolution>[];
-    if (timeline != null) {
-      for (var index = 1; index < timeline.parts.length; index++) {
-        final partData = await getVideoPlaybackData(
-          item.id,
-          mediaIndex: playbackData.selectedMediaIndex,
-          selectedMediaSourceId: mediaInfo?.mediaSourceId,
-          position: timeline.parts[index].start,
-        );
-        final partUrl = partData.videoUrl;
-        if (partUrl == null || partData.mediaInfo?.partTimeline?.currentIndex != index) {
-          throw StateError('Part ${index + 1} of the Plex download source is unavailable');
-        }
-        additionalParts.add(
-          DownloadPartResolution(url: partUrl, externalSubtitles: _downloadSubtitleSpecs(partData.mediaInfo)),
-        );
-      }
-    }
-    return DownloadResolution(
-      videoUrl: playbackData.videoUrl,
-      mediaSourceId: mediaInfo?.mediaSourceId,
-      externalSubtitles: _downloadSubtitleSpecs(mediaInfo),
-      additionalParts: additionalParts,
-    );
-  }
-
-  List<DownloadSubtitleSpec> _downloadSubtitleSpecs(MediaSourceInfo? mediaInfo) {
-    if (mediaInfo == null) return const [];
-    final subtitles = <DownloadSubtitleSpec>[];
-    for (final subtitle in mediaInfo.subtitleTracks) {
-      if (!subtitle.isExternal || subtitle.key == null) continue;
-      final url = buildExternalSubtitleUrl(subtitle);
-      if (url == null) continue;
-      subtitles.add(
-        DownloadSubtitleSpec(
-          id: subtitle.id,
-          url: url,
-          codec: subtitle.codec,
-          language: subtitle.language,
-          languageCode: subtitle.languageCode,
-          forced: subtitle.forced,
-          displayTitle: subtitle.displayTitle,
-        ),
-      );
-    }
-    return subtitles;
-  }
-
   /// Plex metadata rows already carry `librarySectionID`/`librarySectionTitle`,
   /// so there is nothing to resolve.
   @override
   Future<MediaItem> stampLibrary(MediaItem item) => Future.value(item);
-
-  @override
-  List<DownloadArtworkSpec> resolveDownloadArtwork(MediaItem item) {
-    return buildArtworkSpecs(item, getThumbnailUrl);
-  }
 }

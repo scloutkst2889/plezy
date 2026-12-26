@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/connection/connection.dart';
 import 'package:plezy/connection/connection_registry.dart';
 import 'package:plezy/database/app_database.dart';
-import 'package:plezy/database/download_operations.dart';
 import 'package:plezy/media/ids.dart';
 import 'package:plezy/profiles/active_profile_binder.dart';
 import 'package:plezy/profiles/active_profile_provider.dart';
@@ -17,11 +14,10 @@ import 'package:plezy/profiles/profile_connection.dart';
 import 'package:plezy/profiles/profile_connection_registry.dart';
 import 'package:plezy/profiles/profile_registry.dart';
 import 'package:plezy/providers/account_preferences_controller.dart';
-import 'package:plezy/providers/companion_remote_provider.dart';
-import 'package:plezy/providers/download_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
 import 'package:plezy/screens/profile/profile_teardown.dart';
+import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/services/plex_auth_service.dart';
 import 'package:plezy/services/credential_vault.dart';
 import 'package:plezy/services/multi_server_manager.dart';
@@ -43,6 +39,9 @@ class _PlexHome extends PlexHomeService {
   Future<void> reloadFromStorage() async {}
 
   @override
+  Future<void> clearAll() async {}
+
+  @override
   Future<void> dispose() async {}
 }
 
@@ -57,47 +56,19 @@ class _Binder implements ActiveProfileBinder {
   Future<void> rebindIfActive(String profileId) async => events.add('rebind:$profileId');
 
   @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _Downloads extends ChangeNotifier implements DownloadProvider {
-  _Downloads(this.events);
-  final List<String> events;
-  int deleteFailuresRemaining = 1;
-
-  @override
-  Future<void> deleteDownloadsForProfile(String profileId) async {
-    events.add('delete-downloads:$profileId');
-    if (deleteFailuresRemaining > 0) {
-      deleteFailuresRemaining--;
-      throw StateError('injected download deletion failure');
-    }
-  }
-
-  @override
-  Future<void> releaseDownloadsForProfileServers(String profileId, Set<String> serverIds) async {
-    events.add('release-downloads:$profileId:${serverIds.toList()..sort()}');
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _Companion extends ChangeNotifier implements CompanionRemoteProvider {
-  _Companion(this.events);
-  final List<String> events;
-
-  @override
-  Future<void> resetForLogout() async {
-    events.add('companion-reset');
-    throw StateError('stop after first logout mutation');
-  }
+  void markUserInitiatedActivation(String profileId) => events.add('mark:$profileId');
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _Playback extends ChangeNotifier implements PlaybackStateProvider {
+  _Playback(this.events);
+  final List<String> events;
+
+  @override
+  void clearShuffle() => events.add('clear-shuffle');
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -117,16 +88,16 @@ void main() {
     SystemShelfService.debugOverrideInstance(null);
   });
 
-  testWidgets('active deletion clears shelf before its first destructive mutation', (tester) async {
+  testWidgets('active deletion clears shelf and settles session', (tester) async {
     final events = <String>[];
     final harness = await _pumpHarness(tester, events: events, channel: channel);
     addTearDown(harness.dispose);
     final target = harness.active.active!;
 
-    await expectLater(deleteProfile(harness.context, target), throwsStateError);
+    await deleteProfile(harness.context, target);
 
-    expect(events.take(2), ['clear:${target.id}', 'delete-downloads:${target.id}']);
-    expect(events, contains('rebind:${target.id}'));
+    expect(events.first, 'clear:${target.id}');
+    expect(await harness.profileRegistry.list(), isEmpty);
   });
 
   testWidgets('inactive deletion does not clear the active owner', (tester) async {
@@ -136,69 +107,12 @@ void main() {
     final inactive = Profile.local(id: 'inactive', displayName: 'Inactive', createdAt: DateTime(2026, 1, 2));
     await harness.profileRegistry.upsert(inactive);
 
-    await expectLater(deleteProfile(harness.context, inactive), throwsStateError);
+    await deleteProfile(harness.context, inactive);
 
-    expect(events, ['delete-downloads:inactive']);
+    expect(events.where((e) => e.startsWith('clear:')), isEmpty);
   });
 
-  testWidgets(
-    'Plex sign-out that deletes downloads keeps account and joins when deletion fails, then retry completes',
-    (tester) async {
-      final events = <String>[];
-      final harness = await _pumpHarness(tester, events: events, channel: channel);
-      addTearDown(harness.dispose);
-      const homeUserUuid = 'aaaaaaaaaaaaaaaa';
-      final account = _plexAccount();
-      final virtualProfileId = plexHomeProfileId(accountConnectionId: account.id, homeUserUuid: homeUserUuid);
-      await _linkAccount(harness, account, virtualProfileId: virtualProfileId, homeUserUuid: homeUserUuid);
-      await harness.database.addDownloadOwner(profileId: virtualProfileId, globalKey: 'plex-machine:episode-1');
-      await harness.database.insertSyncRule(
-        profileId: virtualProfileId,
-        serverId: ServerId('plex-machine'),
-        ratingKey: 'show-1',
-        globalKey: 'plex-machine:show-1',
-        targetType: 'show',
-        episodeCount: 1,
-      );
-      await harness.database.insertWatchAction(
-        profileId: virtualProfileId,
-        serverId: ServerId('plex-machine'),
-        ratingKey: 'episode-1',
-        actionType: 'watched',
-      );
-
-      Future<bool> signOutDeletingDownloads() async {
-        final signOut = confirmAndSignOutPlexAccount(harness.context, accountConnectionId: account.id);
-        await tester.pumpAndSettle();
-        await tester.tap(find.byType(SwitchListTile));
-        await tester.pump();
-        await tester.tap(find.byType(FilledButton));
-        await tester.pumpAndSettle();
-        return signOut;
-      }
-
-      expect(await signOutDeletingDownloads(), isFalse);
-      expect(await harness.connections.get(account.id), isNotNull);
-      expect((await harness.profileConnections.listForConnection(account.id)).map((row) => row.profileId).toSet(), {
-        'active',
-        virtualProfileId,
-      });
-      expect(await harness.database.getSyncRules(profileId: virtualProfileId), hasLength(1));
-      expect(await harness.database.getPendingSyncCount(profileId: virtualProfileId), 1);
-
-      expect(await signOutDeletingDownloads(), isTrue);
-      expect(await harness.connections.get(account.id), isNull);
-      expect(await harness.profileConnections.listForConnection(account.id), isEmpty);
-      expect(await harness.database.getSyncRules(profileId: virtualProfileId), isEmpty);
-      expect(await harness.database.getPendingSyncCount(profileId: virtualProfileId), 0);
-      expect(events.where((event) => event == 'delete-downloads:$virtualProfileId'), hasLength(2));
-      expect(events, contains('release-downloads:active:[plex-machine]'));
-    },
-  );
-
-  testWidgets('Plex sign-out keeps downloads by default and they return when the same account signs back in', (
-    tester,
-  ) async {
+  testWidgets('Plex sign-out removes account, joins, and virtual profile watch actions', (tester) async {
     final events = <String>[];
     final harness = await _pumpHarness(tester, events: events, channel: channel);
     addTearDown(harness.dispose);
@@ -206,64 +120,37 @@ void main() {
     final account = _plexAccount();
     final virtualProfileId = plexHomeProfileId(accountConnectionId: account.id, homeUserUuid: homeUserUuid);
     await _linkAccount(harness, account, virtualProfileId: virtualProfileId, homeUserUuid: homeUserUuid);
-    const homeDownload = 'plex-machine:movie-1';
-    const borrowedDownload = 'plex-machine:movie-2';
-    await harness.database.addDownloadOwner(profileId: virtualProfileId, globalKey: homeDownload);
-    await harness.database.addDownloadOwner(profileId: 'active', globalKey: borrowedDownload);
+    await harness.database.insertWatchAction(
+      profileId: virtualProfileId,
+      serverId: ServerId('plex-machine'),
+      ratingKey: 'episode-1',
+      actionType: 'watched',
+    );
 
     final signOut = confirmAndSignOutPlexAccount(harness.context, accountConnectionId: account.id);
     await tester.pumpAndSettle();
-    expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isFalse);
     await tester.tap(find.byType(FilledButton));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
 
     expect(await signOut, isTrue);
     expect(await harness.connections.get(account.id), isNull);
-    expect(events.where((event) => event.contains('-downloads:')), isEmpty);
-    expect(await harness.database.getDownloadOwnerKeysForProfile('active'), {borrowedDownload});
-    // Dormant while the account is gone, so no other profile can use it...
-    expect(await harness.database.getValidDownloadOwnersForKey(homeDownload), isEmpty);
-
-    // ...and owned again once the same Plex Home user's account returns.
-    await harness.connections.upsert(account);
-    expect((await harness.database.getValidDownloadOwnersForKey(homeDownload)).map((owner) => owner.profileId), [
-      virtualProfileId,
-    ]);
+    expect(await harness.profileConnections.listForConnection(account.id), isEmpty);
+    expect(await harness.database.getPendingSyncCount(profileId: virtualProfileId), 0);
   });
 
-  testWidgets('Plex sign-out asks about downloads a borrower holds from the account servers only', (tester) async {
-    final events = <String>[];
-    final harness = await _pumpHarness(tester, events: events, channel: channel);
-    addTearDown(harness.dispose);
-    const homeUserUuid = 'aaaaaaaaaaaaaaaa';
-    final account = _plexAccount();
-    final virtualProfileId = plexHomeProfileId(accountConnectionId: account.id, homeUserUuid: homeUserUuid);
-    await _linkAccount(harness, account, virtualProfileId: virtualProfileId, homeUserUuid: homeUserUuid);
-    await harness.database.addDownloadOwner(profileId: 'active', globalKey: 'other-machine:movie-1');
-
-    unawaited(confirmAndSignOutPlexAccount(harness.context, accountConnectionId: account.id));
-    await tester.pumpAndSettle();
-    expect(find.byType(SwitchListTile), findsNothing);
-    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
-    await tester.pumpAndSettle();
-
-    await harness.database.addDownloadOwner(profileId: 'active', globalKey: 'plex-machine:movie-2');
-    unawaited(confirmAndSignOutPlexAccount(harness.context, accountConnectionId: account.id));
-    await tester.pumpAndSettle();
-    expect(find.byType(SwitchListTile), findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
-    await tester.pumpAndSettle();
-    expect(await harness.connections.get(account.id), isNotNull);
-  });
-
-  testWidgets('full logout clears shelf before companion, identity, or credential teardown', (tester) async {
+  testWidgets('full logout clears shelf, identity, watch actions, and shuffle state', (tester) async {
     final events = <String>[];
     final harness = await _pumpHarness(tester, events: events, channel: channel);
     addTearDown(harness.dispose);
 
-    await expectLater(logoutAllProfiles(harness.context), throwsStateError);
+    await logoutAllProfiles(harness.context);
+    await tester.pump();
 
-    expect(events.take(2), ['clear:active', 'companion-reset']);
+    expect(events.first, 'clear:active');
+    expect(events, contains('clear-shuffle'));
+    expect(await harness.profileRegistry.list(), isEmpty);
+    expect(await harness.connections.list(), isEmpty);
   });
 }
 
@@ -305,6 +192,7 @@ Future<_Harness> _pumpHarness(
   required MethodChannel channel,
 }) async {
   final database = AppDatabase.forTesting(NativeDatabase.memory());
+  PlexApiCache.initialize(database);
   final profileRegistry = ProfileRegistry(database);
   final connections = ConnectionRegistry(database);
   final profileConnections = ProfileConnectionRegistry(database);
@@ -348,10 +236,8 @@ Future<_Harness> _pumpHarness(
         ChangeNotifierProvider<ActiveProfileProvider>.value(value: active),
         Provider<ActiveProfileBinder>.value(value: _Binder(events)),
         ChangeNotifierProvider<MultiServerProvider>.value(value: multiServer),
-        ChangeNotifierProvider<DownloadProvider>.value(value: _Downloads(events)),
-        ChangeNotifierProvider<CompanionRemoteProvider>.value(value: _Companion(events)),
         ChangeNotifierProvider<AccountPreferencesController>.value(value: accountPreferences),
-        ChangeNotifierProvider<PlaybackStateProvider>.value(value: _Playback()),
+        ChangeNotifierProvider<PlaybackStateProvider>.value(value: _Playback(events)),
       ],
       child: MaterialApp(
         home: Scaffold(

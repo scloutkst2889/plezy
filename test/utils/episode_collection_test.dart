@@ -7,7 +7,6 @@ import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/media/media_part.dart';
 import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/media_version.dart';
-import 'package:plezy/utils/download_version_utils.dart';
 import 'package:plezy/media/episode_collection.dart';
 import 'package:plezy/services/settings_service.dart';
 import '../test_helpers/prefs.dart';
@@ -54,11 +53,11 @@ MediaItem _episode(
 MediaItem _clip(String id) => testMediaItem(id: id, backend: MediaBackend.plex, kind: MediaKind.clip, title: 'Clip');
 
 class _RecordingClient implements MediaServerClient {
-  _RecordingClient({this.childrenByParent = const {}, this.childrenPageByParent = const {}, this.itemsById = const {}});
+  _RecordingClient({this.childrenPageByParent = const {}});
 
-  final Map<String, List<MediaItem>> childrenByParent;
+  final Map<String, List<MediaItem>> childrenByParent = const {};
   final Map<String, List<MediaItem>> childrenPageByParent;
-  final Map<String, MediaItem> itemsById;
+  final Map<String, MediaItem> itemsById = const {};
   final childrenCalls = <String>[];
   final childrenPageCalls = <({String parentId, int? start, int? size})>[];
 
@@ -461,48 +460,6 @@ void main() {
     final normalized = normalizeSeasonEpisodes([_clip('extra-1'), _episode('episode-1')], show: show, season: season);
 
     expect(normalized.map((item) => item.id), ['episode-1']);
-  });
-
-  test('fetchRepresentativeVersions uses paged lookup for season metadata', () async {
-    final versions = [const MediaVersion(id: '1080', videoResolution: '1080')];
-    final episodeRow = _episode('episode-1');
-    final fullEpisode = _episode('episode-1', versions: versions);
-    final client = _RecordingClient(
-      childrenPageByParent: {
-        'season-1': [episodeRow],
-      },
-      itemsById: {'episode-1': fullEpisode},
-    );
-
-    final result = await fetchRepresentativeVersions(client, _season('season-1'));
-
-    expect(result, same(versions));
-    expect(client.childrenCalls, isEmpty);
-    expect(client.childrenPageCalls, [(parentId: 'season-1', start: 0, size: 1)]);
-  });
-
-  test('fetchRepresentativeVersions keeps full season lookup but pages selected season episodes', () async {
-    final versions = [const MediaVersion(id: '1080', videoResolution: '1080')];
-    final show = testMediaItem(id: 'show-1', backend: MediaBackend.plex, kind: MediaKind.show, title: 'Show');
-    final special = _season('specials', index: 0);
-    final firstRegularSeason = _season('season-1');
-    final episodeRow = _episode('episode-1');
-    final fullEpisode = _episode('episode-1', versions: versions);
-    final client = _RecordingClient(
-      childrenByParent: {
-        'show-1': [special, firstRegularSeason],
-      },
-      childrenPageByParent: {
-        'season-1': [episodeRow],
-      },
-      itemsById: {'episode-1': fullEpisode},
-    );
-
-    final result = await fetchRepresentativeVersions(client, show);
-
-    expect(result, same(versions));
-    expect(client.childrenCalls, ['show-1']);
-    expect(client.childrenPageCalls, [(parentId: 'season-1', start: 0, size: 1)]);
   });
 
   group('same-file adjacency (#1500)', () {

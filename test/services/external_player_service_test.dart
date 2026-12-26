@@ -10,21 +10,24 @@ import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/services/external_player_service.dart';
 import 'package:plezy/services/deep_links/deep_link.dart';
-import 'package:plezy/services/jellyfin_api_cache.dart';
 import 'package:plezy/services/multi_server_manager.dart';
 import 'package:plezy/services/offline_watch_sync_service.dart';
+import 'package:plezy/services/plex_api_cache.dart';
 import 'package:plezy/utils/active_client_scope.dart';
 import 'package:plezy/utils/watch_state_notifier.dart';
 import '../test_helpers/media_items.dart';
 import '../test_helpers/playback_report_fakes.dart';
 
 class _RecordingClient with PlaybackReportRecorder implements MediaServerClient, ScopedMediaServerClient {
-  _RecordingClient({this.backend = MediaBackend.plex, String? scopedServerId})
-    : scopedServerId =
-          scopedServerId ??
-          (backend == MediaBackend.plex
-              ? buildPlexProfileScopeId(serverId: ServerId('srv'), profileId: 'profile-a')
-              : 'srv/user-a');
+  _RecordingClient({
+    this.backend = MediaBackend.plex,
+    String? scopedServerId,
+    this.marksWatchedOnPlaybackStopped = false,
+  }) : scopedServerId =
+           scopedServerId ??
+           (backend == MediaBackend.plex
+               ? buildPlexProfileScopeId(serverId: ServerId('srv'), profileId: 'profile-a')
+               : 'srv/user-a');
 
   bool failStart = false;
   bool failStop = false;
@@ -43,11 +46,8 @@ class _RecordingClient with PlaybackReportRecorder implements MediaServerClient,
   @override
   double get watchedThreshold => 0.9;
 
-  // Mirror the real clients: Jellyfin marks played from the stopped report, so
-  // the external-player completion path emits only the local watch event
-  // (#1287); Plex needs the explicit markWatched.
   @override
-  bool get marksWatchedOnPlaybackStopped => backend == MediaBackend.jellyfin;
+  final bool marksWatchedOnPlaybackStopped;
 
   @override
   Future<void> onPlaybackReport(PlaybackReportCall call) async {
@@ -100,7 +100,7 @@ void main() {
 
   test('External progress queues unknown-duration resume when no client is available', () async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
-    JellyfinApiCache.initialize(db);
+    PlexApiCache.initialize(db);
     final manager = MultiServerManager();
     final service = OfflineWatchSyncService(database: db, serverManager: manager);
     addTearDown(() async {
@@ -177,8 +177,8 @@ void main() {
     expect(client.watched, ['item-1']);
   });
 
-  test('External completion on Jellyfin marks watched via the stop report, not markWatched (#1287)', () async {
-    final client = _RecordingClient(backend: MediaBackend.jellyfin);
+  test('External completion when marksWatchedOnPlaybackStopped is true skips markWatched (#1287)', () async {
+    final client = _RecordingClient(marksWatchedOnPlaybackStopped: true);
 
     await ExternalPlayerService.reportExternalProgressForTesting(
       positionMs: null,
@@ -472,8 +472,8 @@ void main() {
       expect(ExternalPlayerService.playerFilename(item, plexUrl), 'Mission Impossible Fallout (2018).mkv');
     });
 
-    test('Jellyfin stream URLs give their container as the extension', () {
-      final item = testMediaItem(backend: MediaBackend.jellyfin, kind: MediaKind.movie, title: 'Dune', year: 2021);
+    test('Other stream URLs give their container as the extension', () {
+      final item = testMediaItem(backend: MediaBackend.plex, kind: MediaKind.movie, title: 'Dune', year: 2021);
       expect(
         ExternalPlayerService.playerFilename(item, 'https://jf.example/Videos/abc/stream.mp4?Static=true&api_key=k'),
         'Dune (2021).mp4',

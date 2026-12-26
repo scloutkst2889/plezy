@@ -1,8 +1,6 @@
 import '../../media/ids.dart';
 import '../../media/media_kind.dart';
-import '../../models/livetv_channel.dart';
 import '../../profiles/profile.dart';
-import '../../screens/video_player/live_tv_session_args.dart';
 import '../../utils/app_logger.dart';
 import '../../utils/external_ids.dart';
 import '../system_shelf_service.dart';
@@ -48,7 +46,6 @@ sealed class DeepLink {
     return switch (uri.host.toLowerCase()) {
       OpenLink.host => OpenLink(profile: profile),
       PlayLink.host => PlayLink._parse(params, profile),
-      LiveLink.host => LiveLink._parse(params, profile),
       ExternalPlayerReturnLink.host => ExternalPlayerReturnLink(uri),
       _ => null,
     };
@@ -210,77 +207,6 @@ final class CatalogPlayTarget extends PlayTarget {
 
   @override
   int get hashCode => Object.hash(kind, ids.tmdb, ids.tvdb, ids.imdb, plexHash);
-}
-
-/// `plezy://live`: tune a live TV channel.
-final class LiveLink extends DeepLink {
-  const LiveLink({required this.channel, this.serverId, this.startPosition = LiveTvStartPosition.ask, super.profile});
-
-  static const host = 'live';
-
-  /// Matched against the channel key, identifier, number and call sign, in
-  /// that order; see [selectChannel].
-  final String channel;
-
-  /// Restricts the lookup to one server. Without it every Live TV server is
-  /// searched.
-  final ServerId? serverId;
-
-  /// Answers the "watch from start" prompt shown when the channel is being
-  /// recorded; [LiveTvStartPosition.ask] shows the prompt.
-  final LiveTvStartPosition startPosition;
-
-  static LiveLink? _parse(Map<String, String> params, String? profile) {
-    final channel = _param(params, 'channel');
-    if (channel == null) return null;
-    final start = switch (_param(params, 'start')?.toLowerCase()) {
-      null => LiveTvStartPosition.ask,
-      'beginning' || 'start' => LiveTvStartPosition.beginning,
-      'live' || 'now' => LiveTvStartPosition.live,
-      _ => null,
-    };
-    if (start == null) return null;
-    return LiveLink(
-      channel: channel,
-      serverId: serverIdOrNull(_param(params, 'server')),
-      startPosition: start,
-      profile: profile,
-    );
-  }
-
-  /// The channel this link names in [channels]: the first rule that matches
-  /// exactly one channel wins. Null when nothing matches or a rule matches
-  /// several channels.
-  LiveTvChannel? selectChannel(List<LiveTvChannel> channels) {
-    final wanted = channel.toLowerCase();
-    final rules = <bool Function(LiveTvChannel)>[
-      (c) => c.key == channel,
-      (c) => c.identifier == channel,
-      (c) => c.number == channel,
-      (c) => c.callSign?.toLowerCase() == wanted,
-    ];
-    for (final rule in rules) {
-      final matches = channels.where(rule).toList(growable: false);
-      if (matches.length == 1) return matches.single;
-      if (matches.length > 1) {
-        appLogger.w('Live link: channel "$channel" is ambiguous (${matches.length} matches)');
-        return null;
-      }
-    }
-    return null;
-  }
-
-  @override
-  Uri toUri() => DeepLink._uri(host, {
-    'channel': channel,
-    'server': ?serverId,
-    ...switch (startPosition) {
-      LiveTvStartPosition.ask => const <String, String>{},
-      LiveTvStartPosition.beginning => const {'start': 'beginning'},
-      LiveTvStartPosition.live => const {'start': 'live'},
-    },
-    ..._profileParam,
-  });
 }
 
 /// `plezy://external-player/<result>/<session>`: an external player handing

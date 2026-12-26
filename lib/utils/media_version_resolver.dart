@@ -1,7 +1,11 @@
+import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
+
 import '../media/media_item.dart';
 import '../media/media_server_client.dart';
 import '../media/media_version.dart';
 import 'app_logger.dart';
+import 'dialogs.dart';
 
 List<MediaVersion>? _nonEmptyVersions(List<MediaVersion>? versions) {
   return versions == null || versions.isEmpty ? null : versions;
@@ -31,4 +35,17 @@ Future<List<MediaVersion>> resolveMediaVersions(
     );
     return const <MediaVersion>[];
   }
+}
+
+/// Show a dialog for selecting a media version.
+/// Returns the selected index, or null if cancelled.
+Future<int?> showVersionPickerDialog(BuildContext context, List<MediaVersion> versions, String title) {
+  return showOptionPickerDialog<int>(
+    context,
+    title: title,
+    options: List.generate(
+      versions.length,
+      (index) => (icon: Symbols.video_file_rounded, label: versions[index].displayLabel, value: index),
+    ),
+  );
 }

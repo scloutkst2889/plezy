@@ -15,8 +15,6 @@ import '../profiles/profile_connection.dart';
 import '../profiles/profile_connection_registry.dart';
 import '../services/account_preferences_accounts.dart';
 import '../services/account_preferences_repository.dart';
-import '../services/jellyfin_client.dart';
-import '../services/media_browser_account_preferences_source.dart';
 import '../services/multi_server_manager.dart';
 import '../services/plex_account_preferences_source.dart';
 import '../services/plex_auth_service.dart';
@@ -58,7 +56,6 @@ class AccountPreferencesController extends ChangeNotifier with DisposableChangeN
   ConnectionRegistry? _connections;
   ProfileConnectionRegistry? _profileConnections;
   ActiveProfileProvider? _activeProfile;
-  MultiServerManager? _serverManager;
 
   StreamSubscription<List<Connection>>? _connectionsSubscription;
   StreamSubscription<List<ProfileConnection>>? _profileConnectionsSubscription;
@@ -151,11 +148,7 @@ class AccountPreferencesController extends ChangeNotifier with DisposableChangeN
       key == AccountPreferenceKey.rememberAudioSelections || key == AccountPreferenceKey.rememberSubtitleSelections,
       'Not a track-selection memory flag: ${key.name}',
     );
-    if (!(ref.backend.dialect?.persistsTrackSelectionsViaAccountFlags ?? false)) return false;
-    if ((await repository.load(ref))[key] == true) return true;
-    appLogger.i('Turning ${key.name} on for ${ref.key}: the local track-selection memory needs it');
-    final updated = await repository.update(ref, AccountPreferencesPatch.of(key, true));
-    return updated[key] == true;
+    return false;
   }
 
   /// Wire dependencies; safe to call repeatedly from a proxy provider.
@@ -166,7 +159,6 @@ class AccountPreferencesController extends ChangeNotifier with DisposableChangeN
     MultiServerManager? serverManager,
   }) {
     if (isDisposed) return;
-    _serverManager = serverManager;
     final dependenciesChanged =
         (_connections != null && !identical(_connections, connections)) ||
         (_profileConnections != null && !identical(_profileConnections, profileConnections)) ||
@@ -322,30 +314,13 @@ class AccountPreferencesController extends ChangeNotifier with DisposableChangeN
     for (final account in accounts) {
       if (isDisposed || generation != _generation || accountGeneration != _accountGeneration) return;
       final ref = account.ref;
-      if (ref == playbackRef || !(ref.backend.dialect?.supportsNextUpRewatching ?? false)) continue;
-      if (repository.cached(ref) != null) continue;
-      try {
-        await repository.load(ref);
-      } on AccountPreferencesUnavailableException {
-        appLogger.d('AccountPreferencesController: ${ref.key} unreachable, its Next Up keeps the default');
-      } catch (error, stackTrace) {
-        appLogger.w(
-          'AccountPreferencesController: failed to load ${ref.key} preferences',
-          error: error,
-          stackTrace: stackTrace,
-        );
-      }
+      if (ref == playbackRef) continue;
+      continue;
     }
   }
 
   static bool _sameCredentials(AccountPreferenceAccount a, AccountPreferenceAccount b) {
-    if (a.plexToken != b.plexToken) return false;
-    final left = a.connection;
-    final right = b.connection;
-    if (left is JellyfinConnection && right is JellyfinConnection) {
-      return left.accessToken == right.accessToken && left.userId == right.userId && left.deviceId == right.deviceId;
-    }
-    return true;
+    return a.plexToken == b.plexToken;
   }
 
   Future<void> _loadActive(AccountRef ref) async {
@@ -421,18 +396,6 @@ class AccountPreferencesController extends ChangeNotifier with DisposableChangeN
       if (current.ref == ref && !_sameCredentials(current, selected)) return null;
     }
     switch (ref.backend) {
-      case MediaBackend.jellyfin:
-      case MediaBackend.emby:
-        final client = _serverManager?.getJellyfinClientByCompoundId(ref.connectionId);
-        if (client is! JellyfinClient) return null;
-        final connection = selected.connection;
-        if (connection is! JellyfinConnection ||
-            client.connection.accessToken != connection.accessToken ||
-            client.connection.userId != connection.userId ||
-            client.connection.deviceId != connection.deviceId) {
-          return null;
-        }
-        return MediaBrowserAccountPreferencesSource(client);
       case MediaBackend.plex:
         final token = selected.plexToken;
         if (token == null || token.isEmpty) return null;

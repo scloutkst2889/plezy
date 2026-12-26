@@ -23,7 +23,7 @@ void main() {
   test('reads MediaBrowser extra types and returns null without a trailer', () {
     final jellyfinTrailer = testMediaItem(
       id: 'jf-trailer',
-      backend: MediaBackend.jellyfin,
+      backend: MediaBackend.plex,
       raw: const {'Type': 'Trailer'},
     );
 
