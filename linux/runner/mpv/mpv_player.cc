@@ -60,6 +60,12 @@ constexpr uint64_t kVideoParamsUserdata = UINT64_MAX;
 // side rather than inferred from an overlay readout.
 constexpr uint64_t kHwdecCurrentUserdata = UINT64_MAX - 1;
 
+// Runner-internal observation of `vf` so external IPC filters labeled `@svp`
+// (SVP 4 Pro VapourSynth RIFE/SVPflow) are cleanly detached before in-place
+// `loadfile ... replace` / `stop` transitions — keeping the replacement HTTP
+// stream's initial `estimated-vf-fps` equal to `container-fps` (23.976).
+constexpr uint64_t kVfUserdata = UINT64_MAX - 2;
+
 // Parses the string reply of a `time-pos` read: the whole string must be one
 // finite number. Anything else — an empty reply, "inf"/"nan", trailing text —
 // is "no position" rather than a manufactured one. LC_NUMERIC is the C locale
@@ -480,6 +486,8 @@ bool MpvPlayer::Initialize() {
     // Which decode path is in use. mpv only emits on change, so each event is
     // a real transition worth a log line.
     mpv_observe_property(mpv_, kHwdecCurrentUserdata, "hwdec-current", MPV_FORMAT_STRING);
+    has_svp_vf_.store(false, std::memory_order_relaxed);
+    mpv_observe_property(mpv_, kVfUserdata, "vf", MPV_FORMAT_STRING);
   }
 
   g_message("MPV: Initialization successful (%s)", audio_only_ ? "audio-only" : "render context deferred");
@@ -851,6 +859,13 @@ void MpvPlayer::CommandAsync(const std::vector<std::string>& args, CommandCallba
   if (disposed_ || !mpv_) {
     if (callback) callback(MPV_ERROR_UNINITIALIZED, nullptr);
     return;
+  }
+
+  if (plezy::mpv_common::ShouldDetachExternalSvpFilterBeforeCommand(
+          audio_only_, has_svp_vf_.load(std::memory_order_relaxed), args) &&
+      has_svp_vf_.exchange(false, std::memory_order_relaxed)) {
+    const char* detach_svp[] = {"vf", "remove", "@svp", nullptr};
+    mpv_command_async(mpv_, 0, detach_svp);
   }
 
   plezy::mpv_common::SubmitCommandAsync(mpv_, pending_requests_, args, std::move(callback));
@@ -1254,6 +1269,11 @@ void MpvPlayer::HandleMpvEvent(mpv_event* event) {
       if (event->reply_userdata == kHwdecCurrentUserdata) {
         const char* value = node.format == MPV_FORMAT_STRING ? node.u.string : nullptr;
         g_message("MPV: hwdec-current=%s", value && value[0] != '\0' ? value : "(none)");
+        break;
+      }
+      if (event->reply_userdata == kVfUserdata) {
+        const char* value = node.format == MPV_FORMAT_STRING ? node.u.string : nullptr;
+        has_svp_vf_.store(plezy::mpv_common::VfStringHasLabel(value, "@svp"), std::memory_order_relaxed);
         break;
       }
 

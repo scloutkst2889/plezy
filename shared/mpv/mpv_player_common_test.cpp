@@ -793,6 +793,32 @@ void TestErrorEndFileHold() {
   hold.Release();
 }
 
+void TestExternalSvpFilterDetachHelpers() {
+  using plezy::mpv_common::ShouldDetachExternalSvpFilterBeforeCommand;
+  using plezy::mpv_common::VfStringHasLabel;
+
+  assert(!VfStringHasLabel(nullptr));
+  assert(!VfStringHasLabel(""));
+  assert(!VfStringHasLabel("format=colormatrix=bt.709"));
+  assert(!VfStringHasLabel("@svp2:vapoursynth=file=test.py"));
+  assert(!VfStringHasLabel("lavfi=[graph=@svp:test]"));
+  assert(VfStringHasLabel("@svp"));
+  assert(VfStringHasLabel("@svp:vapoursynth=file=/tmp/dc2034ae.py"));
+  assert(VfStringHasLabel("format=colormatrix=bt.709,@svp:vapoursynth=file=/tmp/dc2034ae.py"));
+  assert(VfStringHasLabel("@svp:vapoursynth=file=/tmp/dc2034ae.py,sub"));
+
+  assert(!ShouldDetachExternalSvpFilterBeforeCommand(true, true, {"loadfile", "http://x/1.mkv", "replace"}));
+  assert(!ShouldDetachExternalSvpFilterBeforeCommand(false, false, {"loadfile", "http://x/1.mkv", "replace"}));
+  assert(!ShouldDetachExternalSvpFilterBeforeCommand(false, true, {}));
+  assert(!ShouldDetachExternalSvpFilterBeforeCommand(false, true, {"seek", "10", "absolute"}));
+  assert(!ShouldDetachExternalSvpFilterBeforeCommand(false, true, {"loadfile", "http://x/2.mkv", "append", "-1", ""}));
+  assert(!ShouldDetachExternalSvpFilterBeforeCommand(false, true, {"loadfile", "http://x/2.mkv", "append-play"}));
+  assert(ShouldDetachExternalSvpFilterBeforeCommand(false, true, {"stop"}));
+  assert(ShouldDetachExternalSvpFilterBeforeCommand(false, true, {"loadfile", "http://x/2.mkv"}));
+  assert(ShouldDetachExternalSvpFilterBeforeCommand(
+      false, true, {"loadfile", "http://x/2.mkv", "replace", "-1", "sid=no,secondary-sid=no"}));
+}
+
 }  // namespace
 
 int main() {
@@ -815,5 +841,6 @@ int main() {
   TestHdrHelpers();
   TestApplyCommonStartupOptionsDisablesBuiltinUiScripts();
   TestErrorEndFileHold();
+  TestExternalSvpFilterDetachHelpers();
   return 0;
 }

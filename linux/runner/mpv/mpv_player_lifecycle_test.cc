@@ -73,6 +73,7 @@ class MpvPlayerLifecycleTestPeer {
   }
   static plezy::mpv_common::AudioRecoveryState& AudioRecovery(MpvPlayer& player) { return player.audio_recovery_; }
   static void RunAudioRecovery(MpvPlayer& player) { player.MaybeRunAudioRecovery(); }
+  static bool HasSvpVf(const MpvPlayer& player) { return player.has_svp_vf_.load(std::memory_order_relaxed); }
 
   static void HoldLease(
       const std::shared_ptr<MpvPlayer::CallbackContext>& context, std::mutex& mutex, std::condition_variable& condition,
@@ -1202,6 +1203,37 @@ void TestFailedTeardownIsRetriedAndConsumedExactlyOnce() {
   Check(free_calls == 1 && destroy_calls == 1, "teardown must release each native object exactly once");
 }
 
+void TestVfObservationTracksExternalSvpLabel() {
+  MpvPlayer player;
+  int forwarded_events = 0;
+  player.SetEventCallback([&](FlValue*) { ++forwarded_events; });
+
+  constexpr uint64_t kInternalVfUserdata = std::numeric_limits<uint64_t>::max() - 2;
+  auto send_vf = [&](const char* vf_text) {
+    char* raw = const_cast<char*>(vf_text);
+    mpv_event_property prop{};
+    prop.name = "vf";
+    prop.format = MPV_FORMAT_STRING;
+    prop.data = vf_text ? &raw : nullptr;
+    mpv_event ev{};
+    ev.event_id = MPV_EVENT_PROPERTY_CHANGE;
+    ev.reply_userdata = kInternalVfUserdata;
+    ev.data = &prop;
+    MpvPlayerLifecycleTestPeer::HandleEvent(player, &ev);
+  };
+
+  Check(!MpvPlayerLifecycleTestPeer::HasSvpVf(player), "has_svp_vf_ must start false");
+  send_vf("@svp:vapoursynth=file=/tmp/dc2034ae.py");
+  Check(MpvPlayerLifecycleTestPeer::HasSvpVf(player), "internal vf observer must detect @svp label");
+  send_vf("format=colormatrix=bt.709");
+  Check(!MpvPlayerLifecycleTestPeer::HasSvpVf(player), "internal vf observer must clear when @svp is removed");
+  send_vf("format=colormatrix=bt.709,@svp:vapoursynth=file=/tmp/dc2034ae.py");
+  Check(MpvPlayerLifecycleTestPeer::HasSvpVf(player), "internal vf observer must detect non-leading @svp label");
+  send_vf("");
+  Check(!MpvPlayerLifecycleTestPeer::HasSvpVf(player), "empty vf string must clear has_svp_vf_");
+  Check(forwarded_events == 0, "runner-internal vf observation must not emit unsolicited Dart events");
+}
+
 }  // namespace
 }  // namespace mpv
 
@@ -1232,6 +1264,7 @@ int main() {
     mpv::TestShutdownReleasesHeldEvents();
     mpv::TestErrorEndFileHoldEndsAfterAFullLogBuffer();
     mpv::TestFailedTeardownIsRetriedAndConsumedExactlyOnce();
+    mpv::TestVfObservationTracksExternalSvpLabel();
   } catch (const std::exception& error) {
     g_main_context_pop_thread_default(context);
     g_main_context_unref(context);

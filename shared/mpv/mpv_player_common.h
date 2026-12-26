@@ -519,6 +519,46 @@ class PropertyObservationRegistry {
 
 inline bool ParseEnabledFlag(const std::string& value) { return value == "yes" || value == "true" || value == "1"; }
 
+// Checks whether mpv's stringified `vf` property (e.g.
+// "@svp:vapoursynth=..." or "format=...,@svp:vapoursynth=...") contains a
+// filter entry with the given `@label` (such as "@svp"). Matching is anchored
+// to comma-delimited filter boundaries and a trailing ':', ',', or '\0' so
+// "@svp2:..." or filter option values never false-match.
+inline bool VfStringHasLabel(const char* vf, const char* label = "@svp") {
+  if (!vf || vf[0] == '\0' || !label || label[0] == '\0') return false;
+  const size_t label_len = std::strlen(label);
+  const char* cursor = vf;
+  while (*cursor != '\0') {
+    if (std::strncmp(cursor, label, label_len) == 0) {
+      const char next = cursor[label_len];
+      if (next == ':' || next == ',' || next == '\0') return true;
+    }
+    const char* comma = std::strchr(cursor, ',');
+    if (!comma) break;
+    cursor = comma + 1;
+  }
+  return false;
+}
+
+// External IPC VapourSynth filters (`@svp` from SVP 4 Pro) persist across
+// `loadfile ... replace` on a reused `mpv_handle`. If `@svp` stays attached
+// while the replacement HTTP stream opens, mpv runs the new file's first
+// frames through the outgoing episode's 2x-5x script (poisoning initial
+// `estimated-vf-fps` so SVPManager assumes 2x interlaced 47.952 fps for 7s,
+// and forcing a redundant VapourSynth + TensorRT teardown/reinit). Detach
+// `@svp` immediately ahead of `stop` or `loadfile` (default/explicit
+// `replace`), never on `loadfile ... append` gapless arming or audio-only
+// handles.
+inline bool ShouldDetachExternalSvpFilterBeforeCommand(
+    bool audio_only, bool has_svp_vf, const std::vector<std::string>& args) {
+  if (audio_only || !has_svp_vf || args.empty()) return false;
+  if (args[0] == "stop") return true;
+  if (args[0] == "loadfile" && args.size() >= 2) {
+    return args.size() == 2 || args[2] == "replace";
+  }
+  return false;
+}
+
 inline const char* TargetColorspaceHint(bool hdr_enabled) { return hdr_enabled ? "auto" : "no"; }
 
 // Startup options shared by every desktop mpv core. Must run between

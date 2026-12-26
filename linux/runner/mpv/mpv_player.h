@@ -510,6 +510,7 @@ class MpvPlayer {
 
   std::atomic<bool> needs_redraw_{false};
   std::atomic<bool> disposed_{false};
+  std::atomic<bool> has_svp_vf_{false};
   EventCallback event_callback_;
   RedrawCallback redraw_callback_;
   SourceMetadataCallback source_metadata_callback_;
