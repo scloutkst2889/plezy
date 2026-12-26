@@ -63,13 +63,46 @@ class DevicePerformance {
     }
   }
 
-  /// Caps Skia's GPU resource cache on low-end hardware, where it is otherwise
-  /// sized from the surface area (hundreds of MB on a 4K-composited TV) and
-  /// drives LMK kills on 2GB boxes (#1349). PlezyActivity can't set this cap as
-  /// a shell arg because FlutterLoader appends its own threshold after it; a
-  /// flutter/skia override sticks. Impeller ignores it.
-  static void _capSkiaResourceCache() {
-    SystemChannels.skia.invokeMethod<void>('Skia.setResourceCacheMaxBytes', 48 << 20).ignore();
+  /// Caps Skia's GPU resource cache on low-end hardware (48 MiB) and 4K/HiDPI
+  /// desktop surfaces (96 MiB while browsing, 24 MiB during fullscreen/embedded
+  /// video playback), where Skia otherwise sizes GrResourceCache from the 4K
+  /// surface area (hundreds of MiB) and retains poster textures behind video.
+  static void _capSkiaResourceCache([int bytes = 48 << 20]) {
+    try {
+      SystemChannels.skia.invokeMethod<void>('Skia.setResourceCacheMaxBytes', bytes).ignore();
+    } catch (_) {
+      // Safe no-op in headless unit tests without a ServicesBinding.
+    }
+  }
+
+  static const int desktopBrowseSkiaCacheBytes = 96 << 20;
+  static const int desktopVideoPlaybackSkiaCacheBytes = 24 << 20;
+  static bool _desktopVideoPlaybackActive = false;
+
+  /// Shrinks Skia's GPU/CPU resource cache and evicts unpinned decoded poster
+  /// bitmaps while video owns the desktop window, restoring the browse budget
+  /// when leaving the player.
+  static void setDesktopVideoPlaybackActive(bool active) {
+    _desktopVideoPlaybackActive = active;
+    if (!PlatformDetector.isDesktopOS()) return;
+    if (active) {
+      try {
+        PaintingBinding.instance.imageCache.clear();
+      } catch (_) {}
+      _capSkiaResourceCache(desktopVideoPlaybackSkiaCacheBytes);
+    } else {
+      _capSkiaResourceCache(desktopBrowseSkiaCacheBytes);
+    }
+  }
+
+  /// Flushes idle Skia GPU/CPU textures down to the active playback or browse
+  /// floor when the desktop RSS watchdog triggers.
+  static void trimDesktopSkiaResourceCache() {
+    if (!PlatformDetector.isDesktopOS()) return;
+    _capSkiaResourceCache(desktopVideoPlaybackSkiaCacheBytes);
+    if (!_desktopVideoPlaybackActive) {
+      _capSkiaResourceCache(desktopBrowseSkiaCacheBytes);
+    }
   }
 
   /// Total device RAM as reported by the platform, or null off-Android /
@@ -162,8 +195,9 @@ class DevicePerformance {
     _detectDisplayBudget();
     final cache = PaintingBinding.instance.imageCache;
     if (PlatformDetector.isDesktopOS()) {
-      cache.maximumSize = 1000;
-      cache.maximumSizeBytes = 150 << 20; // 150MB
+      cache.maximumSize = 600;
+      cache.maximumSizeBytes = 96 << 20; // 96MB
+      _capSkiaResourceCache(desktopBrowseSkiaCacheBytes);
     } else if (isReduced) {
       // Tiles decode at full TV DPR even on this tier (#2020), so the byte
       // budget matches the TV baseline. The display budget factor is pinned

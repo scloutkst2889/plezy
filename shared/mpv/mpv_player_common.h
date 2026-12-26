@@ -533,6 +533,17 @@ inline void ApplyCommonStartupOptions(mpv_handle* mpv, bool audio_only) {
     mpv_set_option_string(mpv, "force-window", "no");
     mpv_set_option_string(mpv, "audio-display", "no");
     mpv_set_option_string(mpv, "gapless-audio", "weak");
+  } else {
+    // Bound libass subtitle and OSD glyph/bitmap caches on 4K/HiDPI surfaces
+    // (e.g. 4096x2304 Wayland fractional scaling) + HFR/interpolated timestamps
+    // where animated ASS typesetting signs otherwise accumulate hundreds of MiB
+    // of unpruned bitmaps over a 24-minute episode until END_FILE. Applied at
+    // startup before custom mpv.conf properties so user overrides still win.
+    mpv_set_option_string(mpv, "sub-bitmap-max-size", "64");
+    mpv_set_option_string(mpv, "sub-glyph-limit", "2048");
+    mpv_set_option_string(mpv, "sub-ass-prune-delay", "10");
+    mpv_set_option_string(mpv, "osd-bitmap-max-size", "16");
+    mpv_set_option_string(mpv, "osd-glyph-limit", "512");
   }
   mpv_set_option_string(mpv, "keep-open", "yes");
   // When the audio device becomes unavailable (sleep, device unplug), fall

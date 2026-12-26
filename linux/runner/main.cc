@@ -18,7 +18,7 @@
 extern "C" {
 extern const char* malloc_conf;
 const char* malloc_conf =
-    "narenas:4,background_thread:true,dirty_decay_ms:250,muzzy_decay_ms:0,"
+    "narenas:2,background_thread:true,dirty_decay_ms:50,muzzy_decay_ms:0,"
     "thp:never,oversize_threshold:33554432,retain:true";
 }
 #endif

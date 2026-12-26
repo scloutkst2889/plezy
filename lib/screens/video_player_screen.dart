@@ -54,6 +54,7 @@ import '../services/playback_source_resolver.dart';
 import '../services/multi_server_manager.dart';
 import '../services/offline_watch_sync_service.dart';
 import '../services/display_mode_service.dart';
+import '../services/device_performance.dart';
 import '../services/media_control_router.dart';
 import '../services/player_sync_offsets.dart';
 import '../services/preferred_audio_device.dart';
@@ -2076,6 +2077,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
       }
 
       initPhase = 'starting playback';
+      DevicePerformance.setDesktopVideoPlaybackActive(true);
       await _startPlayback();
       if (!_ownsPlayerInitializationAttempt(generation, currentPlayer)) return;
 
@@ -2436,6 +2438,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     ImmersiveModeGuard.release(this);
     IphoneDuo.instance.restoreVerticalBarFor(this);
     if (!isReplacingWithVideo) {
+      DevicePerformance.setDesktopVideoPlaybackActive(false);
       unawaited(_restoreSystemUiAndOrientation());
     }
 

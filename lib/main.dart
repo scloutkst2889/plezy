@@ -1180,7 +1180,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
     final int threshold;
     final Duration period;
     if (PlatformDetector.isDesktopOS()) {
-      threshold = 1536 << 20; // 1.5GB
+      threshold = 1024 << 20; // 1.0GB
       period = const Duration(seconds: 30);
     } else if (Platform.isAndroid) {
       final totalMem = DevicePerformance.totalMemBytes;
@@ -1216,6 +1216,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
   void _evictImageCaches() {
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
+    DevicePerformance.trimDesktopSkiaResourceCache();
   }
 
   /// Two connectivity-driven triggers, both listening on [OfflineModeProvider],
